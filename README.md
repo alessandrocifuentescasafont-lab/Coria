@@ -50,8 +50,8 @@ coria/
 └── .env.local.example
 ```
 
-`lib/supabase/` contains the browser and server clients, and `middleware.ts` refreshes
-authentication cookies.
+`lib/supabase/` contains the browser and server clients. Authentication is handled in
+the browser so a server middleware failure cannot block the app shell.
 
 ## Design tokens
 
@@ -70,8 +70,8 @@ Defined in two places kept in sync:
 
 ## Fonts
 
-Three roles, loaded via `next/font/google` in `lib/fonts.ts` (self-hosted by Next, no
-runtime Google Fonts request):
+Three roles, loaded locally with `next/font/local` in `lib/fonts.ts` so production builds
+do not depend on a Google Fonts request:
 - **Fraunces** (`font-display`) — headings, titles
 - **Sora** (`font-body`) — UI text, the default body font
 - **JetBrains Mono** (`font-mono`) — stats, pearl counts, progress numbers
