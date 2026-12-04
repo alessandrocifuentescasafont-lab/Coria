@@ -1,7 +1,7 @@
 "use client";
 
 import { CSSProperties, ChangeEvent, FormEvent, PointerEvent as ReactPointerEvent, useEffect, useMemo, useRef, useState } from "react";
-import { Award, BookOpen, Check, CircleUserRound, Film, Fish, ImagePlus, Library, Lock, LogOut, MessageSquare, Music, Plus, Search, Send, Settings2, ShieldCheck, Trash2, Upload, UserPlus, Users, Waves, X } from "lucide-react";
+import { Award, BookOpen, Check, CircleUserRound, Edit2, Film, Fish, ImagePlus, Library, Lock, LogOut, MessageSquare, Music, Plus, Save, Search, Send, Settings2, ShieldCheck, Trash2, Upload, UserPlus, Users, Waves, X } from "lucide-react";
 import SeaGlyph, { SeaGlyphName } from "@/components/ocean/SeaGlyph";
 import { createClient as createSupabaseClient } from "@/lib/supabase/client";
 import type { User } from "@supabase/supabase-js";
@@ -18,6 +18,7 @@ type Post = { id: string; author: string; handle: string; text: string; imageUrl
 type CommunityActivity = { id: string; kind: "post" | "review"; userId: string; author: string; handle: string; avatarImage?: string; content: string; imageUrl?: string; mediaTitle?: string; mediaType?: string; rating?: number; coverImage?: string; createdAt: string };
 type ConversationSummary = { id: string; peerId: string; peerName: string; peerHandle: string; peerAvatar?: string; lastMessage?: string; lastMessageAt?: string };
 type ChatMessage = { id: string; conversation_id: string; author_id: string; body: string; created_at: string };
+type PublicProfileData = { id: string; display_name: string; handle: string; bio: string; avatar_url?: string; show_rating_averages: boolean; show_lifetime_stats: boolean; review_count: number; circle_count: number; averages: Array<{ media_type: string; average: number; count: number }>; collections: Array<{ id: string; name: string; reviewIds?: string[] }>; reviews: Array<{ id: string; title: string; media_type: string; rating: number; review: string; cover_image?: string }>; posts: Array<{ id: string; body: string; image_url?: string; created_at: string }> };
 type LifetimeStats = { reviewCount: number; circleCount: number };
 type PaletteId = "ocean" | "pearl" | "midnight";
 type Profile = { name: string; handle: string; bio: string; showRatingAverages: boolean; showLifetimeStats: boolean; avatarImage: string; avatarFit: ImageFit; avatarZoom: number; avatarX: number; avatarY: number; pet: SeaGlyphName; interests: Interest[]; palette: PaletteId };
@@ -222,6 +223,8 @@ export default function CoriaPage() {
   const [friendResults, setFriendResults] = useState<Friend[]>([]);
   const [posts, setPosts] = useState<Post[]>([]);
   const [communityFeed, setCommunityFeed] = useState<CommunityActivity[]>([]);
+  const [viewedProfile, setViewedProfile] = useState<PublicProfileData | null>(null);
+  const [editingPost, setEditingPost] = useState<CommunityActivity | null>(null);
   const [conversations, setConversations] = useState<ConversationSummary[]>([]);
   const [activeConversationId, setActiveConversationId] = useState<string | null>(null);
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
@@ -315,6 +318,55 @@ export default function CoriaPage() {
       lastMessage: row.last_message || undefined, lastMessageAt: row.last_message_at || undefined,
     })));
   };
+  const openPublicProfile = async (profileId: string) => {
+    const { data, error } = await createSupabaseClient().rpc("get_public_profile", { p_user_id: profileId });
+    if (error) { notify(`Could not load this profile: ${error.message}`); return; }
+    if (!data) { notify("This profile is no longer available."); return; }
+    setViewedProfile(data as PublicProfileData);
+  };
+  const savePostEdit = async (post: CommunityActivity, body: string, photo?: File, removeImage = false) => {
+    if (!userId || post.kind !== "post") return false;
+    const content = body.trim();
+    if (!content && !photo && (!post.imageUrl || removeImage)) { notify("A post needs text or a photo."); return false; }
+    if (photo && (!photo.type.startsWith("image/") || photo.size > 5 * 1024 * 1024)) { notify("Choose an image up to 5 MB."); return false; }
+    const supabase = createSupabaseClient();
+    let imageUrl = removeImage ? undefined : post.imageUrl;
+    let uploadedPath: string | undefined;
+    if (photo) {
+      const extension = photo.type === "image/jpeg" ? "jpg" : photo.type.split("/")[1]?.replace(/[^a-z0-9]/gi, "") || "img";
+      uploadedPath = `${userId}/${crypto.randomUUID()}.${extension}`;
+      const { error } = await supabase.storage.from("social-post-images").upload(uploadedPath, photo, { contentType: photo.type, upsert: false });
+      if (error) { notify(`Could not upload the photo: ${error.message}`); return false; }
+      imageUrl = supabase.storage.from("social-post-images").getPublicUrl(uploadedPath).data.publicUrl;
+    }
+    const { data, error } = await supabase.from("social_posts").update({ body: content, image_url: imageUrl || null })
+      .eq("id", post.id).eq("user_id", userId).select("id").maybeSingle();
+    if (error || !data) {
+      if (uploadedPath) await supabase.storage.from("social-post-images").remove([uploadedPath]);
+      notify(error ? `Could not update your post: ${error.message}` : "You can only edit your own posts.");
+      return false;
+    }
+    if (post.imageUrl && (removeImage || photo)) {
+      const oldPath = post.imageUrl.split("/social-post-images/")[1];
+      if (oldPath) await supabase.storage.from("social-post-images").remove([oldPath]);
+    }
+    setCommunityFeed((items) => items.map((item) => item.id === post.id ? { ...item, content, imageUrl } : item));
+    setPosts((items) => items.map((item) => item.id === post.id ? { ...item, text: content, imageUrl } : item));
+    notify("Post updated.");
+    return true;
+  };
+  const deletePost = async (postId: string, imageUrl?: string) => {
+    if (!userId || !window.confirm("Delete this post? This cannot be undone.")) return;
+    const { error, count } = await createSupabaseClient().from("social_posts").delete({ count: "exact" }).eq("id", postId).eq("user_id", userId);
+    if (error) { notify(`Could not delete your post: ${error.message}`); return; }
+    setCommunityFeed((items) => items.filter((item) => item.id !== postId));
+    setPosts((items) => items.filter((item) => item.id !== postId));
+    if (imageUrl) {
+      const path = imageUrl.split("/social-post-images/")[1];
+      if (path) await createSupabaseClient().storage.from("social-post-images").remove([path]);
+    }
+    notify(count === 0 ? "Post removed from your feed." : "Post deleted.");
+  };
   const openConversation = async (friend: Friend) => {
     const { data, error } = await createSupabaseClient().rpc("create_friend_conversation", { p_friend_id: friend.id });
     if (error || !data) { notify(error?.message || "Could not open this conversation."); return; }
@@ -371,6 +423,12 @@ export default function CoriaPage() {
     if (!authenticated || view !== "overview") return;
     refreshCommunityFeed().catch((error: unknown) => notify(error instanceof Error ? error.message : "Could not load community activity."));
   // Refresh the public feed when returning to Overview.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [authenticated, view]);
+  useEffect(() => {
+    if (!authenticated || view !== "friends") return;
+    refreshFriendships().catch((error: unknown) => notify(error instanceof Error ? error.message : "Could not refresh friend requests."));
+  // Refresh requests whenever the user opens the Friends section.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [authenticated, view]);
   useEffect(() => {
@@ -893,7 +951,7 @@ export default function CoriaPage() {
                 <div className="section-heading"><div><h2>Share a thought</h2><p>Post an update without creating a review.</p></div></div>
                 <PostComposer profile={profile} onSubmit={createPost} />
               </section>
-              <CommunityFeed items={communityFeed} />
+              <CommunityFeed items={communityFeed} currentUserId={userId || ""} onOpenProfile={openPublicProfile} onEditPost={setEditingPost} onDeletePost={deletePost} />
               <section className="metrics">
                 <Metric label="Completed" value={completed} detail="in your library" />
                 <Metric label="Active library" value={media.length} detail="across media" />
@@ -1030,7 +1088,7 @@ export default function CoriaPage() {
             openConversationById={setActiveConversationId}
           />
         ) : (
-          <ProfilePage profile={profile} pearls={pearls} editing={editing} setEditing={setEditing} draft={draft} setDraft={setDraft} onImage={onImage} onSubmit={saveProfile} interestType={interestType} setInterestType={setInterestType} interestGenre={interestGenre} setInterestGenre={setInterestGenre} addInterest={addInterest} collections={collections} media={media} ratingAverages={ratingAverages} lifetimeStats={lifetimeStats} posts={posts} collectionName={collectionName} setCollectionName={setCollectionName} createCollection={createCollection} deleteCollection={deleteCollection} move={moveToCollection} />
+          <ProfilePage profile={profile} pearls={pearls} editing={editing} setEditing={setEditing} draft={draft} setDraft={setDraft} onImage={onImage} onSubmit={saveProfile} interestType={interestType} setInterestType={setInterestType} interestGenre={interestGenre} setInterestGenre={setInterestGenre} addInterest={addInterest} collections={collections} media={media} ratingAverages={ratingAverages} lifetimeStats={lifetimeStats} posts={posts} collectionName={collectionName} setCollectionName={setCollectionName} createCollection={createCollection} deleteCollection={deleteCollection} move={moveToCollection} onEditPost={(post: Post) => setEditingPost({ id: post.id, kind: "post", userId: userId || "", author: post.author, handle: post.handle, content: post.text, imageUrl: post.imageUrl, createdAt: post.createdAt })} onDeletePost={deletePost} />
         )}
       </div>
       {currentGroup && <CircleDrawer group={currentGroup} profile={profile} userId={userId} invite={invite} setInvite={setInvite} sendInvite={sendInvite} approve={approve} close={() => setActiveGroupId(null)} rating={circleRating} setRating={setCircleRating} review={circleReview} setReview={setCircleReview} post={postReview} onCoverChange={updateCircleCover} />}
@@ -1039,6 +1097,10 @@ export default function CoriaPage() {
         messages={chatMessages} userId={userId || ""} draft={messageDraft} setDraft={setMessageDraft}
         send={sendMessage} close={() => setActiveConversationId(null)}
       />}
+      {viewedProfile && <PublicProfileDialog profile={viewedProfile} onClose={() => setViewedProfile(null)} />}
+      {editingPost && <EditPostDialog post={editingPost} onClose={() => setEditingPost(null)} onSave={async (body, photo, removeImage) => {
+        if (await savePostEdit(editingPost, body, photo, removeImage)) setEditingPost(null);
+      }} />}
       {toast && <div className="toast" role="status"><Check /> {toast}</div>}
     </main>
   );
@@ -1089,18 +1151,20 @@ function FriendsPage({ query, setQuery, results, friends, requests, addFriend, c
         )}
       </section>
 
-      {requests.some((request) => request.incoming) && <section className="friends-list-section">
+      <section className="friends-list-section friend-requests-section">
         <div className="section-heading"><div><h2>Friend requests</h2><p>People who would like to connect with you.</p></div></div>
-        <div className="friend-list">{requests.filter((request) => request.incoming).map((request) => (
+        {requests.length ? <div className="friend-list">{requests.map((request) => (
           <article className="friend-card" key={request.requestId}>
             <div className="friend-identity">
               <div className="avatar">{request.avatarImage ? <img src={request.avatarImage} alt="" /> : <CircleUserRound />}</div>
               <div><strong>{request.name}</strong><span>{request.username}</span></div>
             </div>
-            <button className="secondary-button" onClick={() => addFriend({ ...request, relationship: "received" })}><Check /> Accept</button>
+            {request.incoming
+              ? <button className="secondary-button" onClick={() => addFriend({ ...request, relationship: "received" })}><Check /> Accept</button>
+              : <span className="friend-added">Request sent · waiting for a response</span>}
           </article>
-        ))}</div>
-      </section>}
+        ))}</div> : <div className="empty-state"><UserPlus /><p>No pending friend requests.</p></div>}
+      </section>
 
       <section className="friends-list-section">
         <div className="section-heading">
@@ -1136,29 +1200,40 @@ function FriendsPage({ query, setQuery, results, friends, requests, addFriend, c
   );
 }
 
-function CommunityFeed({ items }: { items: CommunityActivity[] }) {
+function CommunityFeed({ items, currentUserId, onOpenProfile, onEditPost, onDeletePost }: {
+  items: CommunityActivity[]; currentUserId: string; onOpenProfile: (id: string) => void;
+  onEditPost: (post: CommunityActivity) => void; onDeletePost: (id: string, imageUrl?: string) => void;
+}) {
   return (
     <section className="community-feed-section">
       <div className="section-heading"><div><h2>Community Feed</h2><p>Recent posts and public reviews from Coria members.</p></div></div>
       {items.length ? <div className="community-feed-list">
-        {items.map((item) => (
-          <article className="community-feed-card" key={`${item.kind}-${item.id}`}>
-            <div className="community-feed-author">
-              <div className="avatar">{item.avatarImage ? <img src={item.avatarImage} alt="" /> : <CircleUserRound />}</div>
-              <div><strong>{item.author}</strong><span>{item.handle} · {item.kind === "post" ? "Post" : "Review"}</span></div>
-              <time dateTime={item.createdAt}>{new Date(item.createdAt).toLocaleDateString()}</time>
-            </div>
-            {item.kind === "review" && <div className="community-feed-work">
-              {item.coverImage && <img src={item.coverImage} alt={`${item.mediaTitle} cover`} />}
-              <div><span className="media-type">{item.mediaType}</span><h3>{item.mediaTitle}</h3>{item.rating && <Rating value={item.rating} />}</div>
-            </div>}
-            {item.imageUrl && <img className="community-feed-post-image" src={item.imageUrl} alt={`Photo shared by ${item.author}`} loading="lazy" />}
-            {item.content && <p className="community-feed-copy">{item.content}</p>}
-          </article>
-        ))}
+        {items.map((item) => <CommunityFeedCard key={`${item.kind}-${item.id}`} item={item} currentUserId={currentUserId} onOpenProfile={onOpenProfile} onEdit={() => onEditPost(item)} onDelete={() => onDeletePost(item.id, item.imageUrl)} />)}
       </div> : <div className="empty-state community-feed-empty"><Users /><p>Posts and reviews from the community will appear here.</p></div>}
     </section>
   );
+}
+
+function CommunityFeedCard({ item, currentUserId, onOpenProfile, onEdit, onDelete }: {
+  item: CommunityActivity; currentUserId: string; onOpenProfile: (id: string) => void; onEdit: () => void; onDelete: () => void;
+}) {
+  return <article className="community-feed-card" key={`${item.kind}-${item.id}`}>
+    <div className="community-feed-author">
+      <div className="avatar">{item.avatarImage ? <img src={item.avatarImage} alt="" /> : <CircleUserRound />}</div>
+      <div><button className="feed-author-link" onClick={() => onOpenProfile(item.userId)}>{item.author}</button><span>{item.handle} · {item.kind === "post" ? "Post" : "Review"}</span></div>
+      <time dateTime={item.createdAt}>{new Date(item.createdAt).toLocaleDateString()}</time>
+      {item.kind === "post" && item.userId === currentUserId && <div className="post-owner-actions">
+        <button aria-label="Edit post" title="Edit post" onClick={onEdit}><Edit2 /></button>
+        <button aria-label="Delete post" title="Delete post" onClick={onDelete}><Trash2 /></button>
+      </div>}
+    </div>
+    {item.kind === "review" && <div className="community-feed-work">
+      {item.coverImage && <img src={item.coverImage} alt={`${item.mediaTitle} cover`} />}
+      <div><span className="media-type">{item.mediaType}</span><h3>{item.mediaTitle}</h3>{item.rating && <Rating value={item.rating} />}</div>
+    </div>}
+    {item.imageUrl && <img className="community-feed-post-image" src={item.imageUrl} alt={`Photo shared by ${item.author}`} loading="lazy" />}
+    {item.content && <p className="community-feed-copy">{item.content}</p>}
+  </article>;
 }
 
 function EditableReviewCard({ item, onUpdate }: { item: MediaItem; onUpdate: (fields: Partial<MediaItem>) => void }) {
@@ -1503,7 +1578,52 @@ function ConversationPanel({ conversation, messages, userId, draft, setDraft, se
   </div>;
 }
 
-function ProfilePage({ profile, pearls, editing, setEditing, draft, setDraft, onImage, onSubmit, interestType, setInterestType, interestGenre, setInterestGenre, addInterest, collections, media, ratingAverages, lifetimeStats, posts, collectionName, setCollectionName, createCollection, deleteCollection, move }: any) { 
+function EditPostDialog({ post, onClose, onSave }: {
+  post: CommunityActivity; onClose: () => void; onSave: (body: string, photo?: File, removeImage?: boolean) => Promise<void>;
+}) {
+  const [body, setBody] = useState(post.content);
+  const [photo, setPhoto] = useState<File>();
+  const [removeImage, setRemoveImage] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [preview, setPreview] = useState("");
+  const inputRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (!photo) { setPreview(""); return; }
+    const url = URL.createObjectURL(photo); setPreview(url);
+    return () => URL.revokeObjectURL(url);
+  }, [photo]);
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    if (busy) return;
+    setBusy(true);
+    try { await onSave(body, photo, removeImage); } finally { setBusy(false); }
+  };
+  const imageToShow = photo ? preview : removeImage ? "" : post.imageUrl;
+  return <div className="conversation-overlay" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
+    <form className="edit-post-dialog" role="dialog" aria-modal="true" aria-labelledby="edit-post-title" onSubmit={submit}>
+      <header><div><p className="eyebrow">Your post</p><h2 id="edit-post-title">Edit post</h2></div><button type="button" className="icon-button" onClick={onClose} aria-label="Close editor"><X /></button></header>
+      <textarea value={body} maxLength={280} rows={5} onChange={(event) => setBody(event.target.value)} placeholder="What's on your mind?" aria-label="Post text" />
+      {imageToShow && <div className="edit-post-photo"><img src={imageToShow} alt="Post photo" /><button type="button" className="secondary-button" onClick={() => { setPhoto(undefined); setRemoveImage(true); if (inputRef.current) inputRef.current.value = ""; }}>Remove photo</button></div>}
+      <div className="edit-post-actions"><label className="post-photo-picker"><ImagePlus /> {post.imageUrl && !removeImage ? "Replace photo" : "Add photo"}<input ref={inputRef} type="file" accept="image/jpeg,image/png,image/webp,image/gif,image/avif" onChange={(event) => { setPhoto(event.target.files?.[0]); setRemoveImage(false); }} /></label><small>{body.length}/280 · images up to 5 MB</small></div>
+      <footer><button type="button" className="secondary-button" onClick={onClose}>Cancel</button><button type="submit" className="primary-button" disabled={busy || (!body.trim() && !imageToShow)}>{busy ? "Saving…" : <><Save /> Save changes</>}</button></footer>
+    </form>
+  </div>;
+}
+
+function PublicProfileDialog({ profile, onClose }: { profile: PublicProfileData; onClose: () => void }) {
+  return <div className="conversation-overlay" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
+    <section className="public-profile-dialog" role="dialog" aria-modal="true" aria-label={`${profile.display_name}'s profile`}>
+      <header className="public-profile-header"><div className="avatar avatar-large">{profile.avatar_url ? <img src={profile.avatar_url} alt={`${profile.display_name}'s profile`} /> : <CircleUserRound />}</div><div><p className="eyebrow">Coria member</p><h2>{profile.display_name || "Coria member"}</h2><span>{profile.handle}</span></div><button type="button" className="icon-button" onClick={onClose} aria-label="Close profile"><X /></button></header>
+      {profile.bio && <p className="public-profile-bio">{profile.bio}</p>}
+      {profile.show_lifetime_stats && <div className="public-profile-stats"><article><strong>{profile.review_count}</strong><span>Reviews</span></article><article><strong>{profile.circle_count}</strong><span>Circles created</span></article></div>}
+      {profile.show_rating_averages && <section className="public-profile-section"><h3>Rating averages</h3>{profile.averages.length ? <div className="public-profile-averages">{profile.averages.map((average) => <span key={average.media_type}><strong>{Number(average.average).toFixed(1)}/7</strong> {average.media_type} · {average.count}</span>)}</div> : <p className="public-profile-muted">No ratings shared yet.</p>}</section>}
+      <section className="public-profile-section"><h3>Collections</h3>{profile.collections.length ? <div className="public-profile-collections">{profile.collections.map((collection) => <article key={collection.id}><strong>{collection.name}</strong><span>{collection.reviewIds?.length || 0} works</span></article>)}</div> : <p className="public-profile-muted">No collections yet.</p>}</section>
+      <section className="public-profile-section"><h3>Recent reviews</h3>{profile.reviews.length ? <div className="public-profile-reviews">{profile.reviews.map((review) => <article key={review.id}>{review.cover_image && <img src={review.cover_image} alt={`${review.title} cover`} />}<div><span className="media-type">{review.media_type}</span><strong>{review.title}</strong><span>{review.rating}/7</span>{review.review && <p>{review.review}</p>}</div></article>)}</div> : <p className="public-profile-muted">No public reviews yet.</p>}</section>
+    </section>
+  </div>;
+}
+
+function ProfilePage({ profile, pearls, editing, setEditing, draft, setDraft, onImage, onSubmit, interestType, setInterestType, interestGenre, setInterestGenre, addInterest, collections, media, ratingAverages, lifetimeStats, posts, collectionName, setCollectionName, createCollection, deleteCollection, move, onEditPost, onDeletePost }: any) { 
   const isLightMode = draft.palette === "pearl";
   const isDarkMode = draft.palette === "midnight";
   
@@ -1568,6 +1688,7 @@ function ProfilePage({ profile, pearls, editing, setEditing, draft, setDraft, on
               {post.text && <p>{post.text}</p>}
               {post.imageUrl && <img className="profile-post-image" src={post.imageUrl} alt="Photo in post" loading="lazy" />}
             </div>
+            <div className="profile-post-actions"><button type="button" aria-label="Edit post" title="Edit post" onClick={() => onEditPost(post)}><Edit2 /></button><button type="button" aria-label="Delete post" title="Delete post" onClick={() => onDeletePost(post.id, post.imageUrl)}><Trash2 /></button></div>
           </article>
         ))}</div> : <div className="empty-state"><MessageSquare /><p>Your standalone posts will appear here.</p></div>}
       </section>
