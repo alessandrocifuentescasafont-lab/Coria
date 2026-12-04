@@ -318,6 +318,14 @@ export default function CoriaPage() {
       lastMessage: row.last_message || undefined, lastMessageAt: row.last_message_at || undefined,
     })));
   };
+  const refreshMyPosts = async (ownerId: string, author: string, handle: string) => {
+    const { data, error } = await createSupabaseClient().from("social_posts")
+      .select("id,body,image_url,created_at").eq("user_id", ownerId).order("created_at", { ascending: false });
+    if (error) throw error;
+    setPosts((data ?? []).map((post) => ({
+      id: post.id, author, handle, text: post.body, imageUrl: post.image_url || undefined, createdAt: post.created_at,
+    })));
+  };
   const openPublicProfile = async (profileId: string) => {
     const { data, error } = await createSupabaseClient().rpc("get_public_profile", { p_user_id: profileId });
     if (error) { notify(`Could not load this profile: ${error.message}`); return; }
@@ -537,7 +545,6 @@ export default function CoriaPage() {
       if (Array.isArray(data.media)) setMedia(data.media);
       if (Array.isArray(data.groups)) setGroups(data.groups);
       if (Array.isArray(data.collections)) setCollections(data.collections);
-      if (Array.isArray(data.posts)) setPosts(data.posts);
       if (data.lifetimeStats) setLifetimeStats(data.lifetimeStats);
       if (typeof data.pearls === "number") setPearls(data.pearls);
     }
@@ -547,7 +554,10 @@ export default function CoriaPage() {
     setAuthError("");
     setView("overview");
     try {
-      await Promise.all([refreshFriendships(), refreshRatingCircles(), refreshCommunityFeed(), refreshConversations()]);
+      await Promise.all([
+        refreshFriendships(), refreshRatingCircles(), refreshCommunityFeed(), refreshConversations(),
+        refreshMyPosts(user.id, profileRow?.display_name || profile.name, profileRow?.handle || profile.handle),
+      ]);
     } catch (error) {
       notify(error instanceof Error ? `Some community data could not be loaded: ${error.message}` : "Some community data could not be loaded.");
     }
