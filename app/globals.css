@@ -321,6 +321,11 @@ body,.auth-page,.app-shell { background:radial-gradient(circle at 90% -10%,var(-
 }
 
 .auth-login-button { width:100%; justify-content:center; margin-top:20px; }
+.auth-google-button { width:100%; min-height:46px; display:flex; align-items:center; justify-content:center; gap:11px; margin-top:22px; border-color:var(--line); background:var(--surface); color:var(--pearl); }
+.auth-google-button:hover:not(:disabled) { border-color:var(--seafoam); background:var(--surface-2); }
+.auth-google-button:disabled { opacity:.6; cursor:wait; }
+.auth-divider { display:flex; align-items:center; gap:12px; margin:18px 0 0; color:var(--mist); font-size:11px; text-transform:uppercase; letter-spacing:.12em; }
+.auth-divider::before,.auth-divider::after { content:""; height:1px; flex:1; background:var(--line); }
 .auth-loading { text-align:center; padding:24px 0; }
 .overview-post-composer { margin-bottom:22px; }
 .overview-post-composer .section-heading { margin-top:0; margin-bottom:12px; }
