@@ -241,12 +241,13 @@ export default function CoriaPage() {
   useEffect(() => {
     try {
       const storedProfile = localStorage.getItem("coria_profile");
-      if (!storedProfile) return;
-      const parsed = JSON.parse(storedProfile);
-      if (parsed && typeof parsed === "object") {
-        const restored = { ...profile, ...parsed, showLifetimeStats: parsed.showLifetimeStats ?? true } as Profile;
-        setProfile(restored);
-        setDraft(restored);
+      if (storedProfile) {
+        const parsed = JSON.parse(storedProfile);
+        if (parsed && typeof parsed === "object") {
+          const restored = { ...profile, ...parsed, showLifetimeStats: parsed.showLifetimeStats ?? true } as Profile;
+          setProfile(restored);
+          setDraft(restored);
+        }
       }
     } catch {
       localStorage.removeItem("coria_profile");
@@ -384,6 +385,43 @@ export default function CoriaPage() {
     setAuthenticated(true);
     setAuthError("");
     setView("overview");
+  };
+
+  useEffect(() => {
+    let active = true;
+    const supabase = createSupabaseClient();
+
+    supabase.auth.getSession()
+      .then(async ({ data, error }) => {
+        if (!active) return;
+        if (error) throw error;
+        if (data.session?.user) await enterWithUser(data.session.user);
+      })
+      .catch((error: unknown) => {
+        if (active) setAuthError(error instanceof Error ? error.message : "Could not restore your session.");
+      })
+      .finally(() => {
+        if (active) setProfileLoaded(true);
+      });
+
+    return () => { active = false; };
+  // OAuth returns to this page; getSession restores the session from the callback URL.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const handleGoogleAuth = async () => {
+    setAuthError("");
+    setAuthBusy(true);
+    try {
+      const { error } = await createSupabaseClient().auth.signInWithOAuth({
+        provider: "google",
+        options: { redirectTo: window.location.origin },
+      });
+      if (error) throw error;
+    } catch (error) {
+      setAuthError(error instanceof Error ? error.message : "Could not start Google sign-in.");
+      setAuthBusy(false);
+    }
   };
 
   const handleAuth = async (event: FormEvent<HTMLFormElement>) => {
@@ -566,6 +604,16 @@ export default function CoriaPage() {
               <div className="brand-lockup"><Waves /><span>Coria</span></div>
               <p className="eyebrow">{authMode === "login" ? "Welcome back" : "Join Coria"}</p>
               <h1>{authMode === "login" ? "Enter your sanctuary." : "Create your account."}</h1>
+              <button className="secondary-button auth-google-button" type="button" onClick={handleGoogleAuth} disabled={authBusy}>
+                <svg aria-hidden="true" viewBox="0 0 48 48" width="18" height="18">
+                  <path fill="#FFC107" d="M43.6 24.5c0-1.4-.1-2.8-.4-4.1H24v7.8h11a9.4 9.4 0 0 1-4.1 6.2v5.1h6.7c3.9-3.6 6-8.9 6-15Z" />
+                  <path fill="#FF3D00" d="M24 44c5.5 0 10.1-1.8 13.5-4.9l-6.7-5.1c-1.8 1.2-4 1.9-6.8 1.9-5.3 0-9.8-3.6-11.4-8.4H5.7v5.3A20 20 0 0 0 24 44Z" />
+                  <path fill="#4CAF50" d="M12.6 27.5a12 12 0 0 1 0-7v-5.3H5.7a20 20 0 0 0 0 17.6l6.9-5.3Z" />
+                  <path fill="#1976D2" d="M24 12.1c3 0 5.7 1 7.8 3.1l5.8-5.8C34.1 6.1 29.5 4 24 4A20 20 0 0 0 5.7 15.2l6.9 5.3c1.6-4.8 6.1-8.4 11.4-8.4Z" />
+                </svg>
+                {authBusy ? "Connecting…" : "Continue with Google"}
+              </button>
+              <p className="auth-divider"><span>or continue with email</span></p>
               <form className="auth-form" onSubmit={handleAuth}>
                 {authMode === "signup" && <>
                   <label><span className="coria-label">Name</span><input className="coria-field" required value={draft.name} onChange={(event) => setDraft({ ...draft, name: event.target.value })} /></label>
