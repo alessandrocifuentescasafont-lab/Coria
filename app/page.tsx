@@ -669,7 +669,7 @@ export default function CoriaPage() {
                     />
                   ))
                 ) : (
-                  <div className="empty-state"><MessageSquare /><p>You haven't written any reviews yet.</p></div>
+                  <div className="empty-state"><MessageSquare /><p>You have not written any reviews yet.</p></div>
                 )}
               </div>
             </section>
