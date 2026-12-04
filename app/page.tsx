@@ -1,7 +1,7 @@
 "use client";
 
 import { CSSProperties, ChangeEvent, FormEvent, PointerEvent as ReactPointerEvent, useEffect, useMemo, useRef, useState } from "react";
-import { Award, BookOpen, Check, CircleUserRound, Film, Fish, Library, Lock, LogOut, MessageSquare, Music, Plus, Search, Send, Settings2, ShieldCheck, Trash2, Upload, UserPlus, Users, Waves, X } from "lucide-react";
+import { Award, BookOpen, Check, CircleUserRound, Film, Fish, ImagePlus, Library, Lock, LogOut, MessageSquare, Music, Plus, Search, Send, Settings2, ShieldCheck, Trash2, Upload, UserPlus, Users, Waves, X } from "lucide-react";
 import SeaGlyph, { SeaGlyphName } from "@/components/ocean/SeaGlyph";
 import { createClient as createSupabaseClient } from "@/lib/supabase/client";
 import type { User } from "@supabase/supabase-js";
@@ -14,8 +14,10 @@ type CircleRequest = { membershipId: string; userId: string; name: string; handl
 type RatingGroup = { id: string; clientId?: string; ownerId?: string; membershipStatus?: string; mediaTitle: string; mediaType?: string; creator: string; creatorHandle?: string; isPrivate: boolean; members: string[]; memberIds?: string[]; pendingRequests: CircleRequest[]; reviews: MemberReview[]; coverImage?: string; coverFit?: ImageFit; coverX?: number; coverY?: number };
 type Collection = { id: string; name: string; reviewIds: string[] };
 type Friend = { id: string; requestId?: string; name: string; username: string; avatarImage?: string; status?: "friends" | "pending"; incoming?: boolean; relationship?: "none" | "sent" | "received" | "friends" };
-type Post = { id: string; author: string; handle: string; text: string; createdAt: string };
-type CommunityActivity = { id: string; kind: "post" | "review"; userId: string; author: string; handle: string; avatarImage?: string; content: string; mediaTitle?: string; mediaType?: string; rating?: number; coverImage?: string; createdAt: string };
+type Post = { id: string; author: string; handle: string; text: string; imageUrl?: string; createdAt: string };
+type CommunityActivity = { id: string; kind: "post" | "review"; userId: string; author: string; handle: string; avatarImage?: string; content: string; imageUrl?: string; mediaTitle?: string; mediaType?: string; rating?: number; coverImage?: string; createdAt: string };
+type ConversationSummary = { id: string; peerId: string; peerName: string; peerHandle: string; peerAvatar?: string; lastMessage?: string; lastMessageAt?: string };
+type ChatMessage = { id: string; conversation_id: string; author_id: string; body: string; created_at: string };
 type LifetimeStats = { reviewCount: number; circleCount: number };
 type PaletteId = "ocean" | "pearl" | "midnight";
 type Profile = { name: string; handle: string; bio: string; showRatingAverages: boolean; showLifetimeStats: boolean; avatarImage: string; avatarFit: ImageFit; avatarZoom: number; avatarX: number; avatarY: number; pet: SeaGlyphName; interests: Interest[]; palette: PaletteId };
@@ -210,15 +212,9 @@ export default function CoriaPage() {
   const [editing, setEditing] = useState(false);
   const [interestType, setInterestType] = useState("Book");
   const [interestGenre, setInterestGenre] = useState("");
-  const [pearls, setPearls] = useState(52);
-  const [media, setMedia] = useState<MediaItem[]>([
-    { id: "1", title: "El Túnel — Ernesto Sábato", type: "book", status: "Completed", coralRating: 6, review: "A beautiful, unsettling exploration of solitude.", privateNotes: "Castel's obsession makes isolation feel almost physical.", groupId: "g1" },
-    { id: "2", title: "Andamios — Mario Benedetti", type: "book", status: "Completed", coralRating: 6, review: "A poignant study of exile, return, and reconstruction.", privateNotes: "Identity shifts when physical geography changes.", groupId: "g2" },
-  ]);
-  const [groups, setGroups] = useState<RatingGroup[]>([
-    { id: "g1", mediaTitle: "El Túnel — Ernesto Sábato", creator: "Alessandro Cifuentes Casafont", isPrivate: false, members: ["Alessandro Cifuentes Casafont", "Valeria R.", "Mateo S."], pendingRequests: [], reviews: [{ id: "r1", author: "Alessandro Cifuentes Casafont", rating: 6, review: "A beautiful, unsettling exploration of solitude." }, { id: "r2", author: "Valeria R.", rating: 7, review: "A masterpiece of psychological isolation." }] },
-    { id: "g2", mediaTitle: "Andamios — Mario Benedetti", creator: "Alessandro Cifuentes Casafont", isPrivate: true, members: ["Alessandro Cifuentes Casafont", "Lucía G."], pendingRequests: [], reviews: [{ id: "r3", author: "Lucía G.", rating: 6, review: "Captures the bittersweet nature of returning home." }] },
-  ]);
+  const [pearls, setPearls] = useState(0);
+  const [media, setMedia] = useState<MediaItem[]>([]);
+  const [groups, setGroups] = useState<RatingGroup[]>([]);
   const [collections, setCollections] = useState<Collection[]>([]);
   const [friends, setFriends] = useState<Friend[]>([]);
   const [friendRequests, setFriendRequests] = useState<Friend[]>([]);
@@ -226,7 +222,11 @@ export default function CoriaPage() {
   const [friendResults, setFriendResults] = useState<Friend[]>([]);
   const [posts, setPosts] = useState<Post[]>([]);
   const [communityFeed, setCommunityFeed] = useState<CommunityActivity[]>([]);
-  const [lifetimeStats, setLifetimeStats] = useState<LifetimeStats>({ reviewCount: 2, circleCount: 2 });
+  const [conversations, setConversations] = useState<ConversationSummary[]>([]);
+  const [activeConversationId, setActiveConversationId] = useState<string | null>(null);
+  const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
+  const [messageDraft, setMessageDraft] = useState("");
+  const [lifetimeStats, setLifetimeStats] = useState<LifetimeStats>({ reviewCount: 0, circleCount: 0 });
   const [collectionName, setCollectionName] = useState("");
   const [activeTab, setActiveTab] = useState("all");
   const [search, setSearch] = useState("");
@@ -301,9 +301,40 @@ export default function CoriaPage() {
     setCommunityFeed(rows.map((row) => ({
       id: row.id, kind: row.kind, userId: row.user_id, author: row.author_name || "Coria member",
       handle: row.author_handle || "", avatarImage: row.author_avatar || undefined,
+      imageUrl: row.image_url || undefined,
       content: row.content || "", mediaTitle: row.media_title || undefined, mediaType: row.media_type || undefined,
       rating: row.rating ?? undefined, coverImage: row.cover_image || undefined, createdAt: row.created_at,
     })));
+  };
+  const refreshConversations = async () => {
+    const { data, error } = await createSupabaseClient().rpc("get_my_conversations");
+    if (error) throw error;
+    setConversations(((data ?? []) as Array<Record<string, any>>).map((row) => ({
+      id: row.conversation_id, peerId: row.peer_id, peerName: row.peer_name || "Coria member",
+      peerHandle: row.peer_handle || "", peerAvatar: row.peer_avatar || undefined,
+      lastMessage: row.last_message || undefined, lastMessageAt: row.last_message_at || undefined,
+    })));
+  };
+  const openConversation = async (friend: Friend) => {
+    const { data, error } = await createSupabaseClient().rpc("create_friend_conversation", { p_friend_id: friend.id });
+    if (error || !data) { notify(error?.message || "Could not open this conversation."); return; }
+    const id = typeof data === "string" ? data : (data as any).conversation_id;
+    setActiveConversationId(id);
+    await refreshConversations();
+  };
+  const loadConversationMessages = async (conversationId: string) => {
+    const { data, error } = await createSupabaseClient().from("messages")
+      .select("id,conversation_id,author_id,body,created_at").eq("conversation_id", conversationId).order("created_at", { ascending: true });
+    if (error) { notify(`Could not load messages: ${error.message}`); return; }
+    setChatMessages((data ?? []) as ChatMessage[]);
+  };
+  const sendMessage = async () => {
+    const body = messageDraft.trim();
+    if (!body || !activeConversationId || !userId) return;
+    const { error } = await createSupabaseClient().from("messages").insert({ conversation_id: activeConversationId, author_id: userId, body });
+    if (error) { notify(`Could not send message: ${error.message}`); return; }
+    setMessageDraft("");
+    await Promise.all([loadConversationMessages(activeConversationId), refreshConversations()]);
   };
   const refreshRatingCircles = async () => {
     const { data, error } = await createSupabaseClient().rpc("list_rating_circles", { p_limit: 100 });
@@ -342,6 +373,19 @@ export default function CoriaPage() {
   // Refresh the public feed when returning to Overview.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [authenticated, view]);
+  useEffect(() => {
+    if (!authenticated || !activeConversationId) return;
+    const supabase = createSupabaseClient();
+    void loadConversationMessages(activeConversationId);
+    const channel = supabase.channel(`conversation:${activeConversationId}`)
+      .on("postgres_changes", { event: "*", schema: "public", table: "messages", filter: `conversation_id=eq.${activeConversationId}` }, () => {
+        void loadConversationMessages(activeConversationId);
+        void refreshConversations();
+      }).subscribe();
+    return () => { void supabase.removeChannel(channel); };
+  // Refresh messages when the selected conversation changes.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [authenticated, activeConversationId]);
   const ratingAverages = useMemo(() => {
     const totals = new Map<string, { total: number; count: number }>();
     media.forEach((item) => {
@@ -416,6 +460,8 @@ export default function CoriaPage() {
 
   const enterWithUser = async (user: User) => {
     const supabase = createSupabaseClient();
+    setMedia([]); setGroups([]); setCollections([]); setPosts([]);
+    setLifetimeStats({ reviewCount: 0, circleCount: 0 }); setPearls(0);
     const [{ data: profileRow, error: profileError }, { data: workspaceRow, error: workspaceError }] = await Promise.all([
       supabase.from("profiles").select("display_name,handle,bio,settings").eq("id", user.id).maybeSingle(),
       supabase.from("user_workspaces").select("data").eq("user_id", user.id).maybeSingle(),
@@ -443,7 +489,7 @@ export default function CoriaPage() {
     setAuthError("");
     setView("overview");
     try {
-      await Promise.all([refreshFriendships(), refreshRatingCircles(), refreshCommunityFeed()]);
+      await Promise.all([refreshFriendships(), refreshRatingCircles(), refreshCommunityFeed(), refreshConversations()]);
     } catch (error) {
       notify(error instanceof Error ? `Some community data could not be loaded: ${error.message}` : "Some community data could not be loaded.");
     }
@@ -529,22 +575,40 @@ export default function CoriaPage() {
     finally { setAuthenticated(false); setUserId(null); setWorkspaceLoaded(false); setEditing(false); }
   };
 
-  const createPost = async (text: string) => {
+  const createPost = async (text: string, photo?: File) => {
     const content = text.trim();
-    if (!content || !userId) return;
+    if ((!content && !photo) || !userId) return false;
+    const supabase = createSupabaseClient();
+    let imageUrl: string | undefined;
+    if (photo) {
+      if (!photo.type.startsWith("image/") || photo.size > 5 * 1024 * 1024) {
+        notify("Choose an image up to 5 MB.");
+        return false;
+      }
+      const extension = photo.type === "image/jpeg" ? "jpg" : photo.type.split("/")[1]?.replace(/[^a-z0-9]/gi, "") || "img";
+      const path = `${userId}/${crypto.randomUUID()}.${extension}`;
+      const { error: uploadError } = await supabase.storage.from("social-post-images").upload(path, photo, { contentType: photo.type, upsert: false });
+      if (uploadError) { notify(`Could not upload the photo: ${uploadError.message}`); return false; }
+      imageUrl = supabase.storage.from("social-post-images").getPublicUrl(path).data.publicUrl;
+    }
     const { data, error } = await createSupabaseClient().from("social_posts")
-      .insert({ user_id: userId, body: content }).select("id,created_at").single();
-    if (error || !data) { notify(error?.message || "Could not publish your post."); return; }
+      .insert({ user_id: userId, body: content, image_url: imageUrl || null }).select("id,created_at").single();
+    if (error || !data) {
+      if (imageUrl) await supabase.storage.from("social-post-images").remove([imageUrl.split("/social-post-images/")[1]]);
+      notify(error?.message || "Could not publish your post."); return false;
+    }
     const post = {
       id: data.id,
       author: profile.name,
       handle: profile.handle,
       text: content,
+      imageUrl,
       createdAt: data.created_at,
     };
     setPosts((current) => [post, ...current]);
-    setCommunityFeed((current) => [{ id: data.id, kind: "post", userId, author: profile.name, handle: profile.handle, avatarImage: profile.avatarImage || undefined, content, createdAt: data.created_at }, ...current]);
+    setCommunityFeed((current) => [{ id: data.id, kind: "post", userId, author: profile.name, handle: profile.handle, avatarImage: profile.avatarImage || undefined, content, imageUrl, createdAt: data.created_at }, ...current]);
     notify("Post published.");
+    return true;
   };
 
   const addInterest = () => { const genre = interestGenre.trim(); if (!genre || draft.interests.some((item) => item.mediaType === interestType && item.genre === genre)) return; setDraft((value) => ({ ...value, interests: [...value.interests, { mediaType: interestType, genre }] })); setInterestGenre(""); };
@@ -961,23 +1025,34 @@ export default function CoriaPage() {
             friends={friends}
             requests={friendRequests}
             addFriend={addFriend}
+            conversations={conversations}
+            openConversation={openConversation}
+            openConversationById={setActiveConversationId}
           />
         ) : (
           <ProfilePage profile={profile} pearls={pearls} editing={editing} setEditing={setEditing} draft={draft} setDraft={setDraft} onImage={onImage} onSubmit={saveProfile} interestType={interestType} setInterestType={setInterestType} interestGenre={interestGenre} setInterestGenre={setInterestGenre} addInterest={addInterest} collections={collections} media={media} ratingAverages={ratingAverages} lifetimeStats={lifetimeStats} posts={posts} collectionName={collectionName} setCollectionName={setCollectionName} createCollection={createCollection} deleteCollection={deleteCollection} move={moveToCollection} />
         )}
       </div>
       {currentGroup && <CircleDrawer group={currentGroup} profile={profile} userId={userId} invite={invite} setInvite={setInvite} sendInvite={sendInvite} approve={approve} close={() => setActiveGroupId(null)} rating={circleRating} setRating={setCircleRating} review={circleReview} setReview={setCircleReview} post={postReview} onCoverChange={updateCircleCover} />}
+      {activeConversationId && <ConversationPanel
+        conversation={conversations.find((item) => item.id === activeConversationId)}
+        messages={chatMessages} userId={userId || ""} draft={messageDraft} setDraft={setMessageDraft}
+        send={sendMessage} close={() => setActiveConversationId(null)}
+      />}
       {toast && <div className="toast" role="status"><Check /> {toast}</div>}
     </main>
   );
 }
-function FriendsPage({ query, setQuery, results, friends, requests, addFriend }: {
+function FriendsPage({ query, setQuery, results, friends, requests, addFriend, conversations, openConversation, openConversationById }: {
   query: string;
   setQuery: (value: string) => void;
   results: Friend[];
   friends: Friend[];
   requests: Friend[];
   addFriend: (friend: Friend) => void;
+  conversations: ConversationSummary[];
+  openConversation: (friend: Friend) => void;
+  openConversationById: (id: string) => void;
 }) {
   return (
     <div className="friends-page">
@@ -1039,13 +1114,23 @@ function FriendsPage({ query, setQuery, results, friends, requests, addFriend }:
                   <div className="avatar">{friend.avatarImage ? <img src={friend.avatarImage} alt="" /> : <CircleUserRound />}</div>
                   <div><strong>{friend.name}</strong><span>{friend.username}</span></div>
                 </div>
-                <span className="friend-added"><Check /> Added</span>
+                <button className="secondary-button" onClick={() => openConversation(friend)}><MessageSquare /> Message</button>
               </article>
             ))}
           </div>
         ) : (
           <div className="empty-state"><Users /><p>Your friends will show up here once you add them.</p></div>
         )}
+      </section>
+      <section className="friends-list-section">
+        <div className="section-heading"><div><h2>Conversations</h2><p>Private messages with your friends.</p></div></div>
+        {conversations.length ? <div className="friend-list">{conversations.map((conversation) => (
+          <button className="conversation-list-card" key={conversation.id} onClick={() => openConversationById(conversation.id)}>
+            <div className="friend-identity"><div className="avatar">{conversation.peerAvatar ? <img src={conversation.peerAvatar} alt="" /> : <CircleUserRound />}</div>
+              <div><strong>{conversation.peerName}</strong><span>{conversation.lastMessage || conversation.peerHandle || "Start a conversation"}</span></div>
+            </div><MessageSquare aria-hidden="true" />
+          </button>
+        ))}</div> : <div className="empty-state"><MessageSquare /><p>Message a friend to start a conversation.</p></div>}
       </section>
     </div>
   );
@@ -1067,7 +1152,8 @@ function CommunityFeed({ items }: { items: CommunityActivity[] }) {
               {item.coverImage && <img src={item.coverImage} alt={`${item.mediaTitle} cover`} />}
               <div><span className="media-type">{item.mediaType}</span><h3>{item.mediaTitle}</h3>{item.rating && <Rating value={item.rating} />}</div>
             </div>}
-            <p className="community-feed-copy">{item.content}</p>
+            {item.imageUrl && <img className="community-feed-post-image" src={item.imageUrl} alt={`Photo shared by ${item.author}`} loading="lazy" />}
+            {item.content && <p className="community-feed-copy">{item.content}</p>}
           </article>
         ))}
       </div> : <div className="empty-state community-feed-empty"><Users /><p>Posts and reviews from the community will appear here.</p></div>}
@@ -1358,14 +1444,29 @@ function MediaCard({ item, collections, move, group, profile, userId, open, join
     </>
   ); 
 }
-function PostComposer({ profile, onSubmit }: { profile: Profile; onSubmit: (text: string) => void }) {
+function PostComposer({ profile, onSubmit }: { profile: Profile; onSubmit: (text: string, photo?: File) => Promise<boolean> }) {
   const [text, setText] = useState("");
-  const publish = (event: FormEvent) => {
+  const [photo, setPhoto] = useState<File | undefined>();
+  const [photoPreview, setPhotoPreview] = useState("");
+  const [busy, setBusy] = useState(false);
+  const fileRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (!photo) { setPhotoPreview(""); return; }
+    const previewUrl = URL.createObjectURL(photo);
+    setPhotoPreview(previewUrl);
+    return () => URL.revokeObjectURL(previewUrl);
+  }, [photo]);
+  const publish = async (event: FormEvent) => {
     event.preventDefault();
     const content = text.trim();
-    if (!content) return;
-    onSubmit(content);
-    setText("");
+    if ((!content && !photo) || busy) return;
+    setBusy(true);
+    try {
+      if (await onSubmit(content, photo)) {
+        setText(""); setPhoto(undefined);
+        if (fileRef.current) fileRef.current.value = "";
+      }
+    } finally { setBusy(false); }
   };
 
   return (
@@ -1373,10 +1474,33 @@ function PostComposer({ profile, onSubmit }: { profile: Profile; onSubmit: (text
       <Avatar profile={profile} />
       <div className="post-composer-fields">
         <textarea value={text} maxLength={280} rows={3} onChange={(event) => setText(event.target.value)} placeholder="What's on your mind?" aria-label="Write a post" />
-        <div><small>{text.length}/280</small><button type="submit" className="primary-button" disabled={!text.trim()}><Send /> Post</button></div>
+        {photo && <div className="post-photo-preview"><img src={photoPreview} alt="Selected post attachment" /><span>{photo.name}</span><button type="button" aria-label="Remove photo" onClick={() => { setPhoto(undefined); if (fileRef.current) fileRef.current.value = ""; }}><X /></button></div>}
+        <div className="post-composer-actions"><small>{text.length}/280</small>
+          <label className="post-photo-picker"><ImagePlus /> Add photo<input ref={fileRef} type="file" accept="image/jpeg,image/png,image/webp,image/gif,image/avif" onChange={(event) => setPhoto(event.target.files?.[0])} /></label>
+          <button type="submit" className="primary-button" disabled={(!text.trim() && !photo) || busy}>{busy ? "Posting…" : <><Send /> Post</>}</button></div>
       </div>
     </form>
   );
+}
+
+function ConversationPanel({ conversation, messages, userId, draft, setDraft, send, close }: {
+  conversation?: ConversationSummary; messages: ChatMessage[]; userId: string; draft: string;
+  setDraft: (value: string) => void; send: () => void; close: () => void;
+}) {
+  return <div className="conversation-overlay" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) close(); }}>
+    <section className="conversation-panel" role="dialog" aria-modal="true" aria-label={`Conversation with ${conversation?.peerName || "friend"}`}>
+      <header><div><p className="eyebrow">Private conversation</p><h2>{conversation?.peerName || "Friend"}</h2><span>{conversation?.peerHandle}</span></div><button className="icon-button" onClick={close} aria-label="Close conversation"><X /></button></header>
+      <div className="conversation-messages" aria-live="polite">
+        {messages.length ? messages.map((message) => <article key={message.id} className={`chat-message ${message.author_id === userId ? "is-mine" : ""}`}>
+          <p>{message.body}</p><time dateTime={message.created_at}>{new Date(message.created_at).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}</time>
+        </article>) : <div className="empty-state"><MessageSquare /><p>Say hello to start the conversation.</p></div>}
+      </div>
+      <form className="conversation-compose" onSubmit={(event) => { event.preventDefault(); send(); }}>
+        <textarea value={draft} maxLength={2000} rows={2} onChange={(event) => setDraft(event.target.value)} placeholder="Write a message…" aria-label="Write a message" />
+        <button type="submit" className="primary-button" disabled={!draft.trim()}><Send /> Send</button>
+      </form>
+    </section>
+  </div>;
 }
 
 function ProfilePage({ profile, pearls, editing, setEditing, draft, setDraft, onImage, onSubmit, interestType, setInterestType, interestGenre, setInterestGenre, addInterest, collections, media, ratingAverages, lifetimeStats, posts, collectionName, setCollectionName, createCollection, deleteCollection, move }: any) { 
@@ -1441,7 +1565,8 @@ function ProfilePage({ profile, pearls, editing, setEditing, draft, setDraft, on
             <Avatar profile={profile} />
             <div className="profile-post-content">
               <div className="profile-post-meta"><strong>{post.author}</strong><span>{post.handle} · <time dateTime={post.createdAt}>{new Date(post.createdAt).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })}</time></span></div>
-              <p>{post.text}</p>
+              {post.text && <p>{post.text}</p>}
+              {post.imageUrl && <img className="profile-post-image" src={post.imageUrl} alt="Photo in post" loading="lazy" />}
             </div>
           </article>
         ))}</div> : <div className="empty-state"><MessageSquare /><p>Your standalone posts will appear here.</p></div>}
