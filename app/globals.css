@@ -305,6 +305,15 @@ body,.auth-page,.app-shell { background:radial-gradient(circle at 90% -10%,var(-
 .post-composer-fields>div { display:flex; align-items:center; justify-content:space-between; gap:10px; border-top:1px solid var(--line); padding-top:10px; }
 .post-composer-fields>div>small { color:var(--mist); font-size:10px; }
 .post-composer .primary-button:disabled { cursor:not-allowed; opacity:.45; transform:none; }
+.post-composer-actions { display:flex; align-items:center; gap:10px; }
+.post-composer-actions>small { margin-right:auto; }
+.post-photo-picker { display:inline-flex; align-items:center; gap:6px; color:var(--seafoam); font-size:11px; cursor:pointer; }
+.post-photo-picker svg { width:15px; height:15px; }
+.post-photo-picker input { display:none; }
+.post-photo-preview { display:flex; align-items:center; gap:10px; margin:4px 0 12px; color:var(--mist); font-size:11px; }
+.post-photo-preview img { width:72px; height:64px; object-fit:cover; border:1px solid var(--line); border-radius:9px; }
+.post-photo-preview button { display:grid; place-items:center; width:28px; height:28px; margin-left:auto; border:1px solid var(--line); border-radius:8px; background:var(--surface); color:var(--pearl); }
+.post-photo-preview button svg { width:15px; }
 .profile-post-list { display:grid; gap:10px; margin-top:13px; }
 .profile-post-card { display:flex; align-items:flex-start; gap:12px; border:1px solid var(--line); border-radius:14px; background:color-mix(in srgb,var(--deep) 88%,transparent); padding:15px; }
 .profile-post-content { flex:1; min-width:0; }
@@ -342,9 +351,26 @@ body,.auth-page,.app-shell { background:radial-gradient(circle at 90% -10%,var(-
 .community-feed-work img { width:64px; height:86px; object-fit:contain; border:1px solid var(--line); border-radius:8px; background:var(--deep); }
 .community-feed-work h3 { margin:4px 0 8px; }
 .community-feed-copy { margin:14px 0 0; white-space:pre-wrap; overflow-wrap:anywhere; }
+.community-feed-post-image,.profile-post-image { display:block; width:min(100%,620px); max-height:520px; margin:14px 0 0; border:1px solid var(--line); border-radius:13px; object-fit:contain; background:var(--abyss); }
 .community-feed-empty { min-height:120px; }
 .circle-grid-card .secondary-button { margin-top:14px; }
 .friends-page .friend-identity .avatar { overflow:hidden; }
+.conversation-list-card { width:100%; display:flex; align-items:center; justify-content:space-between; gap:12px; border:1px solid var(--line); border-radius:12px; background:color-mix(in srgb,var(--surface) 50%,var(--deep)); padding:12px; color:var(--pearl); text-align:left; }
+.conversation-list-card:hover { border-color:var(--seafoam); }
+.conversation-list-card>svg { width:18px; color:var(--seafoam); }
+.conversation-overlay { position:fixed; inset:0; z-index:80; display:grid; place-items:center; padding:18px; background:rgba(1,8,14,.76); backdrop-filter:blur(6px); }
+.conversation-panel { width:min(100%,640px); max-height:min(82vh,760px); display:flex; flex-direction:column; overflow:hidden; border:1px solid var(--line); border-radius:20px; background:var(--deep); box-shadow:0 24px 70px rgba(0,0,0,.45); }
+.conversation-panel>header { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:18px 20px; border-bottom:1px solid var(--line); }
+.conversation-panel>header h2 { margin-top:4px; font-size:24px; }
+.conversation-panel>header span { color:var(--mist); font-size:12px; }
+.conversation-messages { min-height:260px; flex:1; display:flex; flex-direction:column; gap:10px; overflow-y:auto; padding:18px; }
+.chat-message { max-width:82%; align-self:flex-start; padding:10px 13px; border:1px solid var(--line); border-radius:14px 14px 14px 4px; background:var(--surface); }
+.chat-message.is-mine { align-self:flex-end; border-color:color-mix(in srgb,var(--seafoam) 55%,var(--line)); border-radius:14px 14px 4px 14px; background:color-mix(in srgb,var(--surface-2) 82%,var(--deep)); }
+.chat-message p { white-space:pre-wrap; overflow-wrap:anywhere; font-size:13px; line-height:1.5; }
+.chat-message time { display:block; margin-top:5px; color:var(--mist); font-size:9px; text-align:right; }
+.conversation-compose { display:flex; align-items:flex-end; gap:10px; padding:14px 16px; border-top:1px solid var(--line); }
+.conversation-compose textarea { flex:1; min-height:46px; resize:vertical; border:1px solid var(--line); border-radius:11px; background:var(--abyss); padding:11px; color:var(--pearl); }
+.conversation-compose .primary-button { min-height:42px; }
 @media (max-width:640px) { .community-feed-card { padding:14px; } .community-feed-work { align-items:flex-start; } }
 
 .auth-form { display:grid; gap:13px; margin-top:20px; }
