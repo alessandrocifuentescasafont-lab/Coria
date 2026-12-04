@@ -9,11 +9,13 @@ import type { User } from "@supabase/supabase-js";
 type Interest = { mediaType: string; genre: string };
 type ImageFit = "cover" | "contain";
 type MediaItem = { id: string; title: string; type: string; status: string; coralRating: number; review: string; privateNotes: string; coverImage?: string; coverFit?: ImageFit; coverX?: number; coverY?: number; groupId?: string; collectionGroupId?: string };
-type MemberReview = { id: string; author: string; rating: number; review: string };
-type RatingGroup = { id: string; mediaTitle: string; creator: string; isPrivate: boolean; members: string[]; pendingRequests: string[]; reviews: MemberReview[]; coverImage?: string; coverFit?: ImageFit; coverX?: number; coverY?: number };
+type MemberReview = { id: string; userId?: string; author: string; rating: number; review: string };
+type CircleRequest = { membershipId: string; userId: string; name: string; handle: string };
+type RatingGroup = { id: string; clientId?: string; ownerId?: string; membershipStatus?: string; mediaTitle: string; mediaType?: string; creator: string; creatorHandle?: string; isPrivate: boolean; members: string[]; memberIds?: string[]; pendingRequests: CircleRequest[]; reviews: MemberReview[]; coverImage?: string; coverFit?: ImageFit; coverX?: number; coverY?: number };
 type Collection = { id: string; name: string; reviewIds: string[] };
-type Friend = { id: string; name: string; username: string };
+type Friend = { id: string; requestId?: string; name: string; username: string; avatarImage?: string; status?: "friends" | "pending"; incoming?: boolean; relationship?: "none" | "sent" | "received" | "friends" };
 type Post = { id: string; author: string; handle: string; text: string; createdAt: string };
+type CommunityActivity = { id: string; kind: "post" | "review"; userId: string; author: string; handle: string; avatarImage?: string; content: string; mediaTitle?: string; mediaType?: string; rating?: number; coverImage?: string; createdAt: string };
 type LifetimeStats = { reviewCount: number; circleCount: number };
 type PaletteId = "ocean" | "pearl" | "midnight";
 type Profile = { name: string; handle: string; bio: string; showRatingAverages: boolean; showLifetimeStats: boolean; avatarImage: string; avatarFit: ImageFit; avatarZoom: number; avatarX: number; avatarY: number; pet: SeaGlyphName; interests: Interest[]; palette: PaletteId };
@@ -21,12 +23,6 @@ type Profile = { name: string; handle: string; bio: string; showRatingAverages: 
 const MEDIA_TYPES = ["Book", "Movie", "Series", "Music album", "Manga", "Video game", 'Concert', 'Article', 'Podcast'];
 const PETS: { id: SeaGlyphName; label: string }[] = [{ id: "turtle", label: "Sea turtle" }, { id: "whale", label: "Whale" }, { id: "octopus", label: "Octopus" }, { id: "ray", label: "Stingray" }, { id: "jellyfish", label: "Jellyfish" }, { id: "dolphin", label: "Dolphin" }];
 const RATING_WORDS = ["", "Minimal", "Passing", "Moderate", "Solid", "Impressive", "Exceptional", "Masterpiece"];
-const FRIEND_DIRECTORY: Friend[] = [
-  { id: "friend_valeria", name: "Valeria R.", username: "@valeriar" },
-  { id: "friend_mateo", name: "Mateo S.", username: "@mateos" },
-  { id: "friend_lucia", name: "Lucía G.", username: "@luciag" },
-  { id: "friend_carlos", name: "Carlos M.", username: "@carlosm" },
-];
 const PALETTES: Record<PaletteId, { name: string; abyss: string; deep: string; surface: string; surface2: string; line: string; mist: string; pearl: string; accent: string; accent2: string; gold: string }> = {
   ocean: { name: "Ocean", abyss: "#061522", deep: "#081b2b", surface: "#0e2a39", surface2: "#123447", line: "#21485b", mist: "#9db4be", pearl: "#f5f3ea", accent: "#65c7b5", accent2: "#21485b", gold: "#21485b" },
 pearl: { 
@@ -221,12 +217,15 @@ export default function CoriaPage() {
   ]);
   const [groups, setGroups] = useState<RatingGroup[]>([
     { id: "g1", mediaTitle: "El Túnel — Ernesto Sábato", creator: "Alessandro Cifuentes Casafont", isPrivate: false, members: ["Alessandro Cifuentes Casafont", "Valeria R.", "Mateo S."], pendingRequests: [], reviews: [{ id: "r1", author: "Alessandro Cifuentes Casafont", rating: 6, review: "A beautiful, unsettling exploration of solitude." }, { id: "r2", author: "Valeria R.", rating: 7, review: "A masterpiece of psychological isolation." }] },
-    { id: "g2", mediaTitle: "Andamios — Mario Benedetti", creator: "Alessandro Cifuentes Casafont", isPrivate: true, members: ["Alessandro Cifuentes Casafont", "Lucía G."], pendingRequests: ["Carlos M."], reviews: [{ id: "r3", author: "Lucía G.", rating: 6, review: "Captures the bittersweet nature of returning home." }] },
+    { id: "g2", mediaTitle: "Andamios — Mario Benedetti", creator: "Alessandro Cifuentes Casafont", isPrivate: true, members: ["Alessandro Cifuentes Casafont", "Lucía G."], pendingRequests: [], reviews: [{ id: "r3", author: "Lucía G.", rating: 6, review: "Captures the bittersweet nature of returning home." }] },
   ]);
   const [collections, setCollections] = useState<Collection[]>([]);
   const [friends, setFriends] = useState<Friend[]>([]);
+  const [friendRequests, setFriendRequests] = useState<Friend[]>([]);
   const [friendSearch, setFriendSearch] = useState("");
+  const [friendResults, setFriendResults] = useState<Friend[]>([]);
   const [posts, setPosts] = useState<Post[]>([]);
+  const [communityFeed, setCommunityFeed] = useState<CommunityActivity[]>([]);
   const [lifetimeStats, setLifetimeStats] = useState<LifetimeStats>({ reviewCount: 2, circleCount: 2 });
   const [collectionName, setCollectionName] = useState("");
   const [activeTab, setActiveTab] = useState("all");
@@ -288,14 +287,61 @@ export default function CoriaPage() {
   const notify = (message: string) => { setToast(message); window.setTimeout(() => setToast(null), 2600); };
   const currentGroup = groups.find((group) => group.id === activeGroupId);
   const filteredMedia = useMemo(() => media.filter((item) => (activeTab === "all" || item.type === activeTab) && [item.title, item.type, item.review].some((value) => value.toLowerCase().includes(search.toLowerCase()))), [activeTab, media, search]);
-  const friendResults = useMemo(() => {
-    const query = friendSearch.trim().replace(/^@/, "").toLowerCase();
-    if (!query) return [];
-    return FRIEND_DIRECTORY.filter((candidate) =>
-      candidate.username.replace(/^@/, "").toLowerCase().includes(query) &&
-      !friends.some((friend) => friend.id === candidate.id)
-    );
-  }, [friendSearch, friends]);
+  const refreshFriendships = async () => {
+    const { data, error } = await createSupabaseClient().rpc("get_my_friendships");
+    if (error) throw error;
+    const rows = (data ?? []) as Array<{ id: string; peer_id: string; peer_name: string; peer_handle: string; peer_avatar: string | null; status: string; incoming: boolean }>;
+    setFriends(rows.filter((row) => row.status === "accepted").map((row) => ({ id: row.peer_id, requestId: row.id, name: row.peer_name || "Coria member", username: row.peer_handle || "", avatarImage: row.peer_avatar || undefined, status: "friends" })));
+    setFriendRequests(rows.filter((row) => row.status === "pending").map((row) => ({ id: row.peer_id, requestId: row.id, name: row.peer_name || "Coria member", username: row.peer_handle || "", avatarImage: row.peer_avatar || undefined, status: "pending", incoming: row.incoming })));
+  };
+  const refreshCommunityFeed = async () => {
+    const { data, error } = await createSupabaseClient().rpc("get_social_feed", { p_limit: 50 });
+    if (error) throw error;
+    const rows = (data ?? []) as Array<Record<string, any>>;
+    setCommunityFeed(rows.map((row) => ({
+      id: row.id, kind: row.kind, userId: row.user_id, author: row.author_name || "Coria member",
+      handle: row.author_handle || "", avatarImage: row.author_avatar || undefined,
+      content: row.content || "", mediaTitle: row.media_title || undefined, mediaType: row.media_type || undefined,
+      rating: row.rating ?? undefined, coverImage: row.cover_image || undefined, createdAt: row.created_at,
+    })));
+  };
+  const refreshRatingCircles = async () => {
+    const { data, error } = await createSupabaseClient().rpc("list_rating_circles", { p_limit: 100 });
+    if (error) throw error;
+    const rows = (data ?? []) as Array<Record<string, any>>;
+    setGroups(rows.map((row) => ({
+      id: row.id, clientId: row.client_id, ownerId: row.owner_id, membershipStatus: row.membership_status || undefined,
+      mediaTitle: row.media_title, mediaType: row.media_type, creator: row.creator || "Coria member", creatorHandle: row.creator_handle || "",
+      isPrivate: row.is_private, coverImage: row.cover_image || undefined, coverFit: row.cover_fit,
+      coverX: row.cover_x ?? 50, coverY: row.cover_y ?? 50,
+      members: (row.members ?? []).map((member: any) => member.name || "Coria member"),
+      memberIds: (row.members ?? []).map((member: any) => member.user_id),
+      pendingRequests: (row.pending_requests ?? []).map((request: any) => ({ membershipId: request.membership_id, userId: request.user_id, name: request.name || "Coria member", handle: request.handle || "" })),
+      reviews: (row.reviews ?? []).map((review: any) => ({ id: review.id, userId: review.user_id, author: review.author || "Coria member", rating: review.rating, review: review.review })),
+    })));
+  };
+
+  useEffect(() => {
+    const query = friendSearch.trim();
+    if (!authenticated || query.replace(/^@/, "").trim().length < 2) {
+      setFriendResults([]);
+      return;
+    }
+    const timer = window.setTimeout(async () => {
+      const { data, error } = await createSupabaseClient().rpc("search_people", { p_query: query });
+      if (error) { setAuthError(error.message); return; }
+      const rows = (data ?? []) as Array<{ id: string; handle: string; display_name: string; avatar_url: string | null; relationship: Friend["relationship"] }>;
+      setFriendResults(rows.map((row) => ({ id: row.id, name: row.display_name || "Coria member", username: row.handle || "", avatarImage: row.avatar_url || undefined, relationship: row.relationship })));
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [friendSearch, authenticated]);
+
+  useEffect(() => {
+    if (!authenticated || view !== "overview") return;
+    refreshCommunityFeed().catch((error: unknown) => notify(error instanceof Error ? error.message : "Could not load community activity."));
+  // Refresh the public feed when returning to Overview.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [authenticated, view]);
   const ratingAverages = useMemo(() => {
     const totals = new Map<string, { total: number; count: number }>();
     media.forEach((item) => {
@@ -311,10 +357,22 @@ export default function CoriaPage() {
       count: value.count,
     })).sort((a, b) => a.mediaType.localeCompare(b.mediaType));
   }, [media]);
-  const addFriend = (friend: Friend) => {
-    setFriends((current) => current.some((item) => item.id === friend.id) ? current : [...current, friend]);
+  const addFriend = async (friend: Friend) => {
+    if (!userId) return;
+    const supabase = createSupabaseClient();
+    let error: { message: string } | null = null;
+    if (friend.relationship === "received") {
+      const result = await supabase.from("friend_requests").update({ status: "accepted", updated_at: new Date().toISOString() })
+        .eq("requester_id", friend.id).eq("addressee_id", userId).eq("status", "pending");
+      error = result.error;
+    } else if (friend.relationship !== "sent" && friend.relationship !== "friends") {
+      const result = await supabase.from("friend_requests").insert({ requester_id: userId, addressee_id: friend.id });
+      error = result.error;
+    }
+    if (error) { notify(error.message.includes("friend_requests_one_edge_idx") ? "A friend request is already waiting for you." : `Could not update friendship: ${error.message}`); return; }
+    await refreshFriendships();
     setFriendSearch("");
-    notify(`${friend.name} added as a friend.`);
+    notify(friend.relationship === "received" ? `${friend.name} is now your friend.` : `Friend request sent to ${friend.name}.`);
   };
   
   useEffect(() => { if (!activeGroupId) return; const handler = (event: KeyboardEvent) => event.key === "Escape" && setActiveGroupId(null); document.addEventListener("keydown", handler); document.body.style.overflow = "hidden"; return () => { document.removeEventListener("keydown", handler); document.body.style.overflow = ""; }; }, [activeGroupId]);
@@ -346,7 +404,7 @@ export default function CoriaPage() {
     if (!draft.name.trim() || !userId) return;
     const next = { ...draft, handle: draft.handle.startsWith("@") ? draft.handle : `@${draft.handle}` };
     const { error } = await createSupabaseClient().from("profiles").upsert({
-      id: userId, handle: next.handle, display_name: next.name, bio: next.bio,
+      id: userId, handle: next.handle, display_name: next.name, bio: next.bio, avatar_url: next.avatarImage || null,
       settings: next, updated_at: new Date().toISOString(),
     }, { onConflict: "id" });
     if (error) { notify(`Could not save your profile: ${error.message}`); return; }
@@ -375,7 +433,6 @@ export default function CoriaPage() {
       if (Array.isArray(data.media)) setMedia(data.media);
       if (Array.isArray(data.groups)) setGroups(data.groups);
       if (Array.isArray(data.collections)) setCollections(data.collections);
-      if (Array.isArray(data.friends)) setFriends(data.friends);
       if (Array.isArray(data.posts)) setPosts(data.posts);
       if (data.lifetimeStats) setLifetimeStats(data.lifetimeStats);
       if (typeof data.pearls === "number") setPearls(data.pearls);
@@ -385,6 +442,11 @@ export default function CoriaPage() {
     setAuthenticated(true);
     setAuthError("");
     setView("overview");
+    try {
+      await Promise.all([refreshFriendships(), refreshRatingCircles(), refreshCommunityFeed()]);
+    } catch (error) {
+      notify(error instanceof Error ? `Some community data could not be loaded: ${error.message}` : "Some community data could not be loaded.");
+    }
   };
 
   useEffect(() => {
@@ -443,7 +505,7 @@ export default function CoriaPage() {
           return;
         }
         const { error: profileError } = await supabase.from("profiles").upsert({
-          id: data.user.id, handle: signupProfile.handle, display_name: signupProfile.name, bio: signupProfile.bio, settings: signupProfile,
+          id: data.user.id, handle: signupProfile.handle, display_name: signupProfile.name, bio: signupProfile.bio, avatar_url: signupProfile.avatarImage || null, settings: signupProfile,
         }, { onConflict: "id" });
         if (profileError) throw profileError;
         setProfile(signupProfile);
@@ -467,42 +529,70 @@ export default function CoriaPage() {
     finally { setAuthenticated(false); setUserId(null); setWorkspaceLoaded(false); setEditing(false); }
   };
 
-  const createPost = (text: string) => {
+  const createPost = async (text: string) => {
     const content = text.trim();
-    if (!content) return;
-    setPosts((current) => [{
-      id: `post_${Date.now()}`,
+    if (!content || !userId) return;
+    const { data, error } = await createSupabaseClient().from("social_posts")
+      .insert({ user_id: userId, body: content }).select("id,created_at").single();
+    if (error || !data) { notify(error?.message || "Could not publish your post."); return; }
+    const post = {
+      id: data.id,
       author: profile.name,
       handle: profile.handle,
       text: content,
-      createdAt: new Date().toISOString(),
-    }, ...current]);
+      createdAt: data.created_at,
+    };
+    setPosts((current) => [post, ...current]);
+    setCommunityFeed((current) => [{ id: data.id, kind: "post", userId, author: profile.name, handle: profile.handle, avatarImage: profile.avatarImage || undefined, content, createdAt: data.created_at }, ...current]);
     notify("Post published.");
   };
 
   const addInterest = () => { const genre = interestGenre.trim(); if (!genre || draft.interests.some((item) => item.mediaType === interestType && item.genre === genre)) return; setDraft((value) => ({ ...value, interests: [...value.interests, { mediaType: interestType, genre }] })); setInterestGenre(""); };
-  const addEntry = (event: FormEvent) => {
+  const addEntry = async (event: FormEvent) => {
     event.preventDefault();
-    if (!entry.title.trim()) return;
+    if (!entry.title.trim() || !userId) return;
 
     const id = Date.now().toString();
     const title = entry.title.trim();
     const type = entry.type === "other" ? entry.customType.trim().toLowerCase() || "other" : entry.type;
-    const groupId = entry.createCircle ? `group_${id}` : undefined;
+    const clientGroupId = entry.createCircle ? `group_${id}` : undefined;
+    const supabase = createSupabaseClient();
+    const reviewRow = {
+      author_id: userId, client_id: id, title, media_type: type, status: entry.status,
+      rating: entry.rating, review: entry.review, cover_image: entry.coverImage || null,
+    };
+    const { error: reviewError } = await supabase.from("public_reviews").upsert(reviewRow, { onConflict: "author_id,client_id" });
+    if (reviewError) { notify(`Could not save your review: ${reviewError.message}`); return; }
 
-    if (groupId) {
+    let groupId: string | undefined;
+    if (clientGroupId) {
+      const { data: circle, error: circleError } = await supabase.from("rating_circles").insert({
+        owner_id: userId, client_id: clientGroupId, work_title: title, media_type: type,
+        is_private: entry.privateCircle, cover_image: entry.coverImage || null,
+        cover_fit: entry.coverFit, cover_x: entry.coverX, cover_y: entry.coverY,
+      }).select("id").single();
+      if (circleError || !circle) {
+        await supabase.from("public_reviews").delete().eq("author_id", userId).eq("client_id", id);
+        notify(`Could not create the rating circle: ${circleError?.message || "No circle returned."}`);
+        return;
+      }
+      groupId = circle.id;
+      const { error: circleReviewError } = await supabase.from("rating_circle_reviews").upsert({
+        circle_id: circle.id, user_id: userId, rating: entry.rating,
+        review: entry.review.trim() || "Initial review logged by creator.",
+      }, { onConflict: "circle_id,user_id" });
+      if (circleReviewError) {
+        await supabase.from("rating_circles").delete().eq("id", circle.id).eq("owner_id", userId);
+        await supabase.from("public_reviews").delete().eq("author_id", userId).eq("client_id", id);
+        notify(`Could not save the circle review: ${circleReviewError.message}`);
+        return;
+      }
       setGroups((items) => [{
-        id: groupId,
-        mediaTitle: title,
-        creator: profile.name,
-        isPrivate: entry.privateCircle,
-        members: [profile.name],
-        pendingRequests: [],
-        coverImage: entry.coverImage || undefined,
-        coverFit: entry.coverFit,
-        coverX: entry.coverX,
-        coverY: entry.coverY,
-        reviews: [{ id: `review_${id}`, author: profile.name, rating: entry.rating, review: entry.review || "Initial review logged by creator." }],
+        id: circle.id, clientId: clientGroupId, ownerId: userId, membershipStatus: "active",
+        mediaTitle: title, mediaType: type, creator: profile.name, creatorHandle: profile.handle,
+        isPrivate: entry.privateCircle, members: [profile.name], memberIds: [userId], pendingRequests: [],
+        coverImage: entry.coverImage || undefined, coverFit: entry.coverFit, coverX: entry.coverX, coverY: entry.coverY,
+        reviews: [{ id: `review_${id}`, userId, author: profile.name, rating: entry.rating, review: entry.review.trim() || "Initial review logged by creator." }],
       }, ...items]);
     }
 
@@ -530,39 +620,108 @@ export default function CoriaPage() {
     setPearls((value) => value + 10);
     setLifetimeStats((current) => ({ reviewCount: current.reviewCount + 1, circleCount: current.circleCount + (groupId ? 1 : 0) }));
     setEntry({ title: "", type: "book", customType: "", status: "Completed", rating: 5, review: "", notes: "", coverImage: "", coverFit: "contain", coverX: 50, coverY: 50, collectionId: "", createCircle: false, privateCircle: false });
+    if (entry.review.trim()) setCommunityFeed((current) => [{
+      id: `review_${id}`, kind: "review", userId, author: profile.name, handle: profile.handle,
+      avatarImage: profile.avatarImage || undefined, content: entry.review.trim(), mediaTitle: title,
+      mediaType: type, rating: entry.rating, coverImage: entry.coverImage || undefined, createdAt: new Date().toISOString(),
+    }, ...current]);
     notify(groupId ? "Review saved and rating circle created." : "Review saved to your library.");
   };
   const moveToCollection = (mediaId: string, collectionId: string) => { setMedia((items) => items.map((item) => item.id === mediaId ? { ...item, collectionGroupId: collectionId || undefined } : item)); setCollections((items) => items.map((collection) => ({ ...collection, reviewIds: collection.id === collectionId ? Array.from(new Set([...collection.reviewIds, mediaId])) : collection.reviewIds.filter((id) => id !== mediaId) }))); };
   const createCollection = (event: FormEvent) => { event.preventDefault(); const name = collectionName.trim(); if (!name || collections.some((item) => item.name.toLowerCase() === name.toLowerCase())) return; setCollections((items) => [...items, { id: `collection_${Date.now()}`, name, reviewIds: [] }]); setCollectionName(""); notify("Collection created."); };
-  const deleteMedia = (id: string) => { if (!window.confirm("Remove this review from your library?")) return; setMedia((items) => items.filter((item) => item.id !== id)); setCollections((items) => items.map((collection) => ({ ...collection, reviewIds: collection.reviewIds.filter((reviewId) => reviewId !== id) }))); notify("Review removed."); };
+  const deleteMedia = async (id: string) => {
+    if (!window.confirm("Remove this review from your library?") || !userId) return;
+    const { error } = await createSupabaseClient().from("public_reviews").delete().eq("author_id", userId).eq("client_id", id);
+    if (error) { notify(`Could not remove your review: ${error.message}`); return; }
+    setMedia((items) => items.filter((item) => item.id !== id));
+    setCollections((items) => items.map((collection) => ({ ...collection, reviewIds: collection.reviewIds.filter((reviewId) => reviewId !== id) })));
+    await refreshCommunityFeed();
+    notify("Review removed.");
+  };
   const deleteCollection = (id: string) => { if (!window.confirm("Delete this collection? Reviews remain in your library.")) return; setCollections((items) => items.filter((collection) => collection.id !== id)); setMedia((items) => items.map((item) => item.collectionGroupId === id ? { ...item, collectionGroupId: undefined } : item)); notify("Collection deleted."); };
-  const joinGroup = (id: string) => setGroups((items) => items.map((group) => group.id !== id || group.members.includes(profile.name) ? group : group.isPrivate ? { ...group, pendingRequests: Array.from(new Set([...group.pendingRequests, profile.name])) } : { ...group, members: [...group.members, profile.name] }));
-  const approve = (id: string, name: string) => setGroups((items) => items.map((group) => group.id === id ? { ...group, pendingRequests: group.pendingRequests.filter((person) => person !== name), members: Array.from(new Set([...group.members, name])) } : group));
-  const sendInvite = () => { if (!currentGroup || !invite.trim()) return; setGroups((items) => items.map((group) => group.id === currentGroup.id ? { ...group, members: Array.from(new Set([...group.members, invite.trim()])) } : group)); setInvite(""); };
-  const updateCircleCover = (coverFields: Partial<Pick<RatingGroup, "coverImage" | "coverFit" | "coverX" | "coverY">>) => {
-    if (!currentGroup || currentGroup.creator !== profile.name) return;
+  const joinGroup = async (id: string) => {
+    const group = groups.find((item) => item.id === id);
+    if (!group || !userId || group.membershipStatus === "active") return;
+    const { error } = await createSupabaseClient().from("rating_circle_memberships").insert({
+      circle_id: id, user_id: userId, status: group.isPrivate ? "pending" : "active",
+    });
+    if (error) {
+      if (error.code !== "23505") notify(`Could not join the circle: ${error.message}`);
+      await refreshRatingCircles();
+      return;
+    }
+    await refreshRatingCircles();
+    notify(group.isPrivate ? "Request sent to the circle owner." : "You joined the rating circle.");
+  };
+  const approve = async (id: string, request: CircleRequest) => {
+    const { error } = await createSupabaseClient().from("rating_circle_memberships")
+      .update({ status: "active" }).eq("id", request.membershipId).eq("circle_id", id).eq("status", "pending");
+    if (error) { notify(`Could not approve the request: ${error.message}`); return; }
+    await refreshRatingCircles();
+    notify(`${request.name} joined the circle.`);
+  };
+  const sendInvite = async () => {
+    if (!currentGroup || !invite.trim()) return;
+    const supabase = createSupabaseClient();
+    const { data: results, error: searchError } = await supabase.rpc("search_people", { p_query: invite.trim() });
+    if (searchError) { notify(`Could not search for this person: ${searchError.message}`); return; }
+    const matches = (results ?? []) as Array<{ id: string; display_name: string; handle: string; relationship: string }>;
+    const query = invite.trim().replace(/^@/, "").toLowerCase();
+    const person = matches.find((row) => row.handle?.replace(/^@/, "").toLowerCase() === query)
+      ?? matches.find((row) => row.display_name?.toLowerCase() === query)
+      ?? (matches.length === 1 ? matches[0] : undefined);
+    if (!person) { notify("No matching account found. Try a more exact username or name."); return; }
+    if (currentGroup.memberIds?.includes(person.id)) { notify("That person is already in the circle."); return; }
+    const { error } = await supabase.from("rating_circle_memberships").insert({ circle_id: currentGroup.id, user_id: person.id, status: "active" });
+    if (error) { notify(`Could not invite this person: ${error.message}`); return; }
+    setInvite("");
+    await refreshRatingCircles();
+    notify(`${person.display_name} was added to the circle.`);
+  };
+  const updateCircleCover = async (coverFields: Partial<Pick<RatingGroup, "coverImage" | "coverFit" | "coverX" | "coverY">>) => {
+    if (!currentGroup || currentGroup.ownerId !== userId) return;
+    const row: Record<string, string | number | null> = {};
+    if ("coverImage" in coverFields) row.cover_image = coverFields.coverImage || null;
+    if (coverFields.coverFit) row.cover_fit = coverFields.coverFit;
+    if (coverFields.coverX !== undefined) row.cover_x = coverFields.coverX;
+    if (coverFields.coverY !== undefined) row.cover_y = coverFields.coverY;
+    const { error } = await createSupabaseClient().from("rating_circles").update(row).eq("id", currentGroup.id).eq("owner_id", userId!);
+    if (error) { notify(`Could not update the circle cover: ${error.message}`); return; }
     setGroups((items) => items.map((group) => group.id === currentGroup.id ? { ...group, ...coverFields } : group));
     setMedia((items) => items.map((item) => item.groupId === currentGroup.id ? { ...item, ...coverFields } : item));
   };
 
-  const postReview = () => {
-    if (!currentGroup || !circleReview.trim()) return;
+  const postReview = async () => {
+    if (!currentGroup || !circleReview.trim() || !userId) return;
 
     const reviewText = circleReview.trim();
-    const isNewCircleReview = !currentGroup.reviews.some((review) => review.author === profile.name);
+    const isNewCircleReview = !currentGroup.reviews.some((review) => review.userId === userId);
     const mediaItem = media.find((item) => item.groupId === currentGroup.id);
+    const { error: circleReviewError } = await createSupabaseClient().from("rating_circle_reviews").upsert({
+      circle_id: currentGroup.id, user_id: userId, rating: circleRating, review: reviewText,
+    }, { onConflict: "circle_id,user_id" });
+    if (circleReviewError) { notify(`Could not post your circle review: ${circleReviewError.message}`); return; }
+
+    const publicReviewId = mediaItem?.id || `circle_${currentGroup.id}`;
+    const { error: publicReviewError } = await createSupabaseClient().from("public_reviews").upsert({
+      author_id: userId, client_id: publicReviewId, title: currentGroup.mediaTitle,
+      media_type: currentGroup.mediaType || "Other", status: "Completed", rating: circleRating, review: reviewText,
+      cover_image: currentGroup.coverImage || null,
+    }, { onConflict: "author_id,client_id" });
+    if (publicReviewError) { notify(`Circle review posted, but could not publish it to the community: ${publicReviewError.message}`); return; }
 
     setGroups((items) => items.map((group) => {
       if (group.id !== currentGroup.id) return group;
-      const existing = group.reviews.find((review) => review.author === profile.name);
+      const existing = group.reviews.find((review) => review.userId === userId);
       return {
         ...group,
         reviews: existing
-          ? group.reviews.map((review) => review.author === profile.name
+          ? group.reviews.map((review) => review.userId === userId
               ? { ...review, rating: circleRating, review: reviewText }
               : review)
           : [...group.reviews, {
               id: `review_${Date.now()}`,
+              userId,
               author: profile.name,
               rating: circleRating,
               review: reviewText,
@@ -577,9 +736,9 @@ export default function CoriaPage() {
     } else {
       const id = `review_${Date.now()}`;
       setMedia((items) => [{
-        id,
+        id: publicReviewId,
         title: currentGroup.mediaTitle,
-        type: "other",
+        type: currentGroup.mediaType || "other",
         status: "Completed",
         coralRating: circleRating,
         review: reviewText,
@@ -590,6 +749,7 @@ export default function CoriaPage() {
 
     if (isNewCircleReview) setLifetimeStats((current) => ({ ...current, reviewCount: current.reviewCount + 1 }));
     setCircleReview("");
+    await refreshCommunityFeed();
     notify("Circle review posted.");
   };
   
@@ -634,6 +794,8 @@ export default function CoriaPage() {
   
   const completed = media.filter((item) => item.status === "Completed").length;
   const average = media.length ? (media.reduce((sum, item) => sum + item.coralRating, 0) / media.length).toFixed(1) : "—";
+  const myCircles = groups.filter((group) => group.ownerId === userId || group.membershipStatus === "active");
+  const discoverableCircles = groups.filter((group) => !group.isPrivate && group.membershipStatus !== "active" && group.ownerId !== userId);
   
   return (
     <main className="app-shell">
@@ -667,6 +829,7 @@ export default function CoriaPage() {
                 <div className="section-heading"><div><h2>Share a thought</h2><p>Post an update without creating a review.</p></div></div>
                 <PostComposer profile={profile} onSubmit={createPost} />
               </section>
+              <CommunityFeed items={communityFeed} />
               <section className="metrics">
                 <Metric label="Completed" value={completed} detail="in your library" />
                 <Metric label="Active library" value={media.length} detail="across media" />
@@ -681,7 +844,7 @@ export default function CoriaPage() {
                 <label className="search"><Search /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search your library" /></label>
               </div>
               <div className="media-list">
-                {filteredMedia.length ? filteredMedia.map((item) => <MediaCard key={item.id} item={item} collections={collections} move={moveToCollection} group={groups.find((group) => group.id === item.groupId)} profile={profile} open={setActiveGroupId} join={joinGroup} remove={deleteMedia} />) : <div className="empty-state"><Library /><p>No media matches that search.</p></div>}
+                {filteredMedia.length ? filteredMedia.map((item) => <MediaCard key={item.id} item={item} collections={collections} move={moveToCollection} group={groups.find((group) => group.id === item.groupId)} profile={profile} userId={userId} open={setActiveGroupId} join={joinGroup} remove={deleteMedia} />) : <div className="empty-state"><Library /><p>No media matches that search.</p></div>}
               </div>
             </div>
             <aside className="log-panel">
@@ -705,13 +868,32 @@ export default function CoriaPage() {
                     <EditableReviewCard 
                       key={item.id} 
                       item={item} 
-                      onUpdate={(updatedFields: Partial<MediaItem>) => {
+                      onUpdate={async (updatedFields: Partial<MediaItem>) => {
+                        if (!userId) return;
+                        const dbUpdate: Record<string, unknown> = {};
+                        if (updatedFields.review !== undefined) dbUpdate.review = updatedFields.review;
+                        if (updatedFields.coralRating !== undefined) dbUpdate.rating = updatedFields.coralRating;
+                        if ("coverImage" in updatedFields) dbUpdate.cover_image = updatedFields.coverImage || null;
+                        const { error } = await createSupabaseClient().from("public_reviews").update(dbUpdate)
+                          .eq("author_id", userId).eq("client_id", item.id);
+                        if (error) { notify(`Could not save your review: ${error.message}`); return; }
+                        if (("coverImage" in updatedFields || "coverFit" in updatedFields || "coverX" in updatedFields || "coverY" in updatedFields) && item.groupId) {
+                          const circleUpdate: Record<string, unknown> = {};
+                          if ("coverImage" in updatedFields) circleUpdate.cover_image = updatedFields.coverImage || null;
+                          if (updatedFields.coverFit) circleUpdate.cover_fit = updatedFields.coverFit;
+                          if (updatedFields.coverX !== undefined) circleUpdate.cover_x = updatedFields.coverX;
+                          if (updatedFields.coverY !== undefined) circleUpdate.cover_y = updatedFields.coverY;
+                          const { error: circleError } = await createSupabaseClient().from("rating_circles").update(circleUpdate)
+                            .eq("id", item.groupId).eq("owner_id", userId);
+                          if (circleError) { notify(`Review saved, but the circle cover was not updated: ${circleError.message}`); return; }
+                        }
                         setMedia(items => items.map(m => m.id === item.id ? { ...m, ...updatedFields } : m));
                         if (("coverImage" in updatedFields || "coverFit" in updatedFields || "coverX" in updatedFields || "coverY" in updatedFields) && item.groupId) {
                           setGroups(groups => groups.map(group => group.id === item.groupId
                             ? { ...group, ...updatedFields }
                             : group));
                         }
+                        refreshCommunityFeed().catch(() => undefined);
                         notify("Review updated.");
                       }} 
                     />
@@ -727,8 +909,8 @@ export default function CoriaPage() {
                 <div><h2>Your Rating Circles</h2><p>Public and private rating circles you are part of or managing.</p></div>
               </div>
               <div className="media-list circle-card-grid">
-                {groups.filter(group => group.members.includes(profile.name)).length > 0 ? (
-                  groups.filter(group => group.members.includes(profile.name)).map(group => (
+                {myCircles.length > 0 ? (
+                  myCircles.map(group => (
                     <article key={group.id} className="media-card circle-grid-card">
                       {group.coverImage && <img className="media-cover-thumb" src={group.coverImage} alt={`${group.mediaTitle} cover`} style={{ objectFit: group.coverFit ?? "contain", objectPosition: `${group.coverX ?? 50}% ${group.coverY ?? 50}%` }} />}
                       <div className="media-body">
@@ -752,6 +934,24 @@ export default function CoriaPage() {
               </div>
             </section>
 
+            <section>
+              <div className="section-heading">
+                <div><h2>Explore Public Circles</h2><p>Join other members around the same work.</p></div>
+              </div>
+              <div className="media-list circle-card-grid">
+                {discoverableCircles.length ? discoverableCircles.map((group) => (
+                  <article key={group.id} className="media-card circle-grid-card">
+                    <div className="media-body">
+                      <span className="media-type">{group.mediaType || "Public Circle"}</span>
+                      <h3>{group.mediaTitle}</h3>
+                      <small>Created by {group.creator} · {group.members.length} members · {group.reviews.length} reviews</small>
+                      <button className="secondary-button" onClick={() => joinGroup(group.id)}>Join circle</button>
+                    </div>
+                  </article>
+                )) : <div className="empty-state"><Users /><p>No public circles to discover yet.</p></div>}
+              </div>
+            </section>
+
           </div>
         ) : view === "friends" ? (
           <FriendsPage
@@ -759,22 +959,24 @@ export default function CoriaPage() {
             setQuery={setFriendSearch}
             results={friendResults}
             friends={friends}
+            requests={friendRequests}
             addFriend={addFriend}
           />
         ) : (
           <ProfilePage profile={profile} pearls={pearls} editing={editing} setEditing={setEditing} draft={draft} setDraft={setDraft} onImage={onImage} onSubmit={saveProfile} interestType={interestType} setInterestType={setInterestType} interestGenre={interestGenre} setInterestGenre={setInterestGenre} addInterest={addInterest} collections={collections} media={media} ratingAverages={ratingAverages} lifetimeStats={lifetimeStats} posts={posts} collectionName={collectionName} setCollectionName={setCollectionName} createCollection={createCollection} deleteCollection={deleteCollection} move={moveToCollection} />
         )}
       </div>
-      {currentGroup && <CircleDrawer group={currentGroup} profile={profile} invite={invite} setInvite={setInvite} sendInvite={sendInvite} approve={approve} close={() => setActiveGroupId(null)} rating={circleRating} setRating={setCircleRating} review={circleReview} setReview={setCircleReview} post={postReview} onCoverChange={updateCircleCover} />}
+      {currentGroup && <CircleDrawer group={currentGroup} profile={profile} userId={userId} invite={invite} setInvite={setInvite} sendInvite={sendInvite} approve={approve} close={() => setActiveGroupId(null)} rating={circleRating} setRating={setCircleRating} review={circleReview} setReview={setCircleReview} post={postReview} onCoverChange={updateCircleCover} />}
       {toast && <div className="toast" role="status"><Check /> {toast}</div>}
     </main>
   );
 }
-function FriendsPage({ query, setQuery, results, friends, addFriend }: {
+function FriendsPage({ query, setQuery, results, friends, requests, addFriend }: {
   query: string;
   setQuery: (value: string) => void;
   results: Friend[];
   friends: Friend[];
+  requests: Friend[];
   addFriend: (friend: Friend) => void;
 }) {
   return (
@@ -782,8 +984,8 @@ function FriendsPage({ query, setQuery, results, friends, addFriend }: {
       <section className="friends-search-panel">
         <div>
           <p className="eyebrow">Find your people</p>
-          <h2>Connect by username</h2>
-          <p>Search for someone by their Coria username and add them to your friends.</p>
+          <h2>Find people on Coria</h2>
+          <p>Search by username or name, then send or accept a friend request.</p>
         </div>
         <label className="friends-search">
           <Search aria-hidden="true" />
@@ -791,8 +993,8 @@ function FriendsPage({ query, setQuery, results, friends, addFriend }: {
             type="search"
             value={query}
             onChange={(event) => setQuery(event.target.value)}
-            placeholder="Search username, e.g. @valeriar"
-            aria-label="Search friends by username"
+            placeholder="Search name or username"
+            aria-label="Search friends by name or username"
           />
         </label>
         {query.trim() && (
@@ -800,15 +1002,30 @@ function FriendsPage({ query, setQuery, results, friends, addFriend }: {
             {results.length ? results.map((friend) => (
               <article className="friend-card" key={friend.id}>
                 <div className="friend-identity">
-                  <div className="avatar"><CircleUserRound /></div>
+                  <div className="avatar">{friend.avatarImage ? <img src={friend.avatarImage} alt="" /> : <CircleUserRound />}</div>
                   <div><strong>{friend.name}</strong><span>{friend.username}</span></div>
                 </div>
-                <button className="secondary-button" onClick={() => addFriend(friend)}><UserPlus /> Add friend</button>
+                {friend.relationship === "friends" ? <span className="friend-added"><Check /> Friends</span>
+                  : friend.relationship === "sent" ? <span className="friend-added">Request pending</span>
+                  : <button className="secondary-button" onClick={() => addFriend(friend)}>{friend.relationship === "received" ? <Check /> : <UserPlus />}{friend.relationship === "received" ? " Accept request" : " Add friend"}</button>}
               </article>
             )) : <p className="friend-empty">No users found for “{query}”. Try another username.</p>}
           </div>
         )}
       </section>
+
+      {requests.some((request) => request.incoming) && <section className="friends-list-section">
+        <div className="section-heading"><div><h2>Friend requests</h2><p>People who would like to connect with you.</p></div></div>
+        <div className="friend-list">{requests.filter((request) => request.incoming).map((request) => (
+          <article className="friend-card" key={request.requestId}>
+            <div className="friend-identity">
+              <div className="avatar">{request.avatarImage ? <img src={request.avatarImage} alt="" /> : <CircleUserRound />}</div>
+              <div><strong>{request.name}</strong><span>{request.username}</span></div>
+            </div>
+            <button className="secondary-button" onClick={() => addFriend({ ...request, relationship: "received" })}><Check /> Accept</button>
+          </article>
+        ))}</div>
+      </section>}
 
       <section className="friends-list-section">
         <div className="section-heading">
@@ -819,7 +1036,7 @@ function FriendsPage({ query, setQuery, results, friends, addFriend }: {
             {friends.map((friend) => (
               <article className="friend-card" key={friend.id}>
                 <div className="friend-identity">
-                  <div className="avatar"><CircleUserRound /></div>
+                  <div className="avatar">{friend.avatarImage ? <img src={friend.avatarImage} alt="" /> : <CircleUserRound />}</div>
                   <div><strong>{friend.name}</strong><span>{friend.username}</span></div>
                 </div>
                 <span className="friend-added"><Check /> Added</span>
@@ -831,6 +1048,30 @@ function FriendsPage({ query, setQuery, results, friends, addFriend }: {
         )}
       </section>
     </div>
+  );
+}
+
+function CommunityFeed({ items }: { items: CommunityActivity[] }) {
+  return (
+    <section className="community-feed-section">
+      <div className="section-heading"><div><h2>Community Feed</h2><p>Recent posts and public reviews from Coria members.</p></div></div>
+      {items.length ? <div className="community-feed-list">
+        {items.map((item) => (
+          <article className="community-feed-card" key={`${item.kind}-${item.id}`}>
+            <div className="community-feed-author">
+              <div className="avatar">{item.avatarImage ? <img src={item.avatarImage} alt="" /> : <CircleUserRound />}</div>
+              <div><strong>{item.author}</strong><span>{item.handle} · {item.kind === "post" ? "Post" : "Review"}</span></div>
+              <time dateTime={item.createdAt}>{new Date(item.createdAt).toLocaleDateString()}</time>
+            </div>
+            {item.kind === "review" && <div className="community-feed-work">
+              {item.coverImage && <img src={item.coverImage} alt={`${item.mediaTitle} cover`} />}
+              <div><span className="media-type">{item.mediaType}</span><h3>{item.mediaTitle}</h3>{item.rating && <Rating value={item.rating} />}</div>
+            </div>}
+            <p className="community-feed-copy">{item.content}</p>
+          </article>
+        ))}
+      </div> : <div className="empty-state community-feed-empty"><Users /><p>Posts and reviews from the community will appear here.</p></div>}
+    </section>
   );
 }
 
@@ -1076,10 +1317,10 @@ function EntryForm({ entry, setEntry, collections, onSubmit }: { entry: any; set
     </form>
   ); 
 }
-function MediaCard({ item, collections, move, group, profile, open, join, remove }: { item: MediaItem; collections: Collection[]; move: (id: string, collection: string) => void; group?: RatingGroup; profile: Profile; open: (id: string) => void; join: (id: string) => void; remove: (id: string) => void }) { 
+function MediaCard({ item, collections, move, group, profile, userId, open, join, remove }: { item: MediaItem; collections: Collection[]; move: (id: string, collection: string) => void; group?: RatingGroup; profile: Profile; userId: string | null; open: (id: string) => void; join: (id: string) => void; remove: (id: string) => void }) { 
   const [showDetails, setShowDetails] = useState(false);
-  const member = group?.members.includes(profile.name); 
-  const pending = group?.pendingRequests.includes(profile.name); 
+  const member = group?.ownerId === userId || group?.membershipStatus === "active";
+  const pending = group?.membershipStatus === "pending";
   const selectStyle = { color: "var(--pearl)", backgroundColor: "var(--surface)" };
   return (
     <>
@@ -1343,8 +1584,8 @@ function CollectionCard({ collection, media, collections, move, remove }: { coll
     </>
   ); 
 }
-function CircleDrawer({ group, profile, invite, setInvite, sendInvite, approve, close, rating, setRating, review, setReview, post, onCoverChange }: any) {
-  const owner = group.creator === profile.name;
+function CircleDrawer({ group, profile, userId, invite, setInvite, sendInvite, approve, close, rating, setRating, review, setReview, post, onCoverChange }: any) {
+  const owner = group.ownerId === userId;
   return (
     <div className="drawer-backdrop" onMouseDown={close}>
       <section className="circle-drawer" role="dialog" aria-modal="true" aria-label={`${group.mediaTitle} rating circle`} onMouseDown={(event) => event.stopPropagation()}>
@@ -1360,12 +1601,12 @@ function CircleDrawer({ group, profile, invite, setInvite, sendInvite, approve, 
         {owner && <section className="admin-panel">
           <h3><ShieldCheck /> Circle administration</h3>
           <CoverImageField label="Circle cover image" image={group.coverImage ?? ""} onChange={(image) => onCoverChange({ coverImage: image || undefined })} fit={group.coverFit ?? "contain"} onFitChange={(coverFit) => onCoverChange({ coverFit })} positionX={group.coverX ?? 50} positionY={group.coverY ?? 50} onPositionChange={(coverX, coverY) => onCoverChange({ coverX, coverY })} />
-          {group.pendingRequests.length > 0 && <div className="pending-list">{group.pendingRequests.map((name: string) => <span key={name}>{name}<button onClick={() => approve(group.id, name)}>Approve</button></span>)}</div>}
+          {group.pendingRequests.length > 0 && <div className="pending-list">{group.pendingRequests.map((request: CircleRequest) => <span key={request.membershipId}>{request.name} <small>{request.handle}</small><button onClick={() => approve(group.id, request)}>Approve</button></span>)}</div>}
           <div className="invite-row"><input className="coria-field" value={invite} onChange={(event) => setInvite(event.target.value)} placeholder="Invite by name or handle" /><button className="secondary-button" onClick={sendInvite}>Invite</button></div>
         </section>}
         <section>
           <h3>Members · {group.members.length}</h3>
-          <ul>{group.members.map((name: string) => <li key={name}>{name} {name === group.creator && <em>(Creator)</em>}</li>)}</ul>
+          <ul>{group.members.map((name: string, index: number) => <li key={group.memberIds?.[index] || `${name}-${index}`}>{name} {group.memberIds?.[index] === group.ownerId && <em>(Creator)</em>}</li>)}</ul>
         </section>
         <section className="circle-reviews">
           <h3>Reviews & Discussions</h3>
